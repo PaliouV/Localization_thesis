@@ -15,6 +15,7 @@ import json
 import os
 
 import matplotlib.pyplot as plt
+from matplotlib.patches import Ellipse
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,12 +53,16 @@ def open_view(receiver):
         view[name + "_gps"] = ax.scatter([], [], s=80, c="red", marker="x", label="GPS")
         view[name + "_truth"] = ax.scatter([], [], s=60, c="lime", edgecolors="black", label="αλήθεια")
         view[name + "_estimate"] = ax.scatter([], [], s=60, c="blue", edgecolors="white", label="φίλτρο")
+    # Η έλλειψη του 95% του απλώματος των σωματιδίων (μόνο στο ζουμ): αν η αλήθεια (πράσινη) είναι μέσα, το φίλτρο
+    # είναι «ειλικρινές» για εκείνη τη στιγμή.
+    view["ellipse"] = Ellipse((0, 0), 0, 0, fill=False, edgecolor="blue", lw=1.5, label="95% του απλώματος")
+    ax_zoom.add_patch(view["ellipse"])
     ax_zoom.legend(loc="upper right")
     plt.show()
     return view
 
 
-def update_view(view, particles, truth, estimate, last_fix, last_fix_time, time):
+def update_view(view, particles, truth, estimate, last_fix, last_fix_time, time, metrics=None):
     """Ζωγραφίζει ένα βήμα. Επιστρέφει False αν ο χρήστης έκλεισε το παράθυρο."""
     if not plt.fignum_exists(view["fig"].number):
         return False
@@ -84,7 +89,22 @@ def update_view(view, particles, truth, estimate, last_fix, last_fix_time, time)
 
     filter_error = np.hypot(estimate[0] - truth[0], estimate[1] - truth[1])
     gps_text = "χωρίς σήμα" if gps_lost else f"{np.hypot(last_fix[0] - truth[0], last_fix[1] - truth[1]):.1f} m"
-    view["ax_zoom"].set_title(f"t = {time:.1f} s   |   λάθος φίλτρου {filter_error:.1f} m   |   λάθος GPS {gps_text}")
+    title = f"t = {time:.1f} s   |   λάθος φίλτρου {filter_error:.1f} m   |   λάθος GPS {gps_text}"
+    color = "black"
+    if metrics is not None:
+        # Δεύτερη γραμμή: οι μετρικές του particle_filter.step_metrics. Κόκκινο = «σίγουρο αλλά λάθος».
+        title += (f"\nκατά μήκος {metrics['along']:+.1f} m | εγκάρσια {metrics['cross']:+.1f} m | "
+                  f"άπλωμα {metrics['spread']:.1f} m | μέσα στο 95%: {'ναι' if metrics['inside'] else 'ΟΧΙ'}")
+        if metrics["error"] > 3.0 and metrics["spread"] < 1.5:
+            title += "\nΣΙΓΟΥΡΟ ΑΛΛΑ ΛΑΘΟΣ"
+            color = "red"
+        values, vectors = np.linalg.eigh(metrics["cov"])
+        small_axis, big_axis = 2 * np.sqrt(5.991 * np.maximum(values, 0))   # eigh: μικρότερη τιμή πρώτα
+        view["ellipse"].set_center(estimate)
+        view["ellipse"].set_width(big_axis)                    # κατά μήκος της κατεύθυνσης με το μεγαλύτερο άπλωμα
+        view["ellipse"].set_height(small_axis)
+        view["ellipse"].set_angle(np.degrees(np.arctan2(vectors[1, 1], vectors[0, 1])))
+    view["ax_zoom"].set_title(title, color=color)
 
     view["fig"].canvas.draw_idle()
     plt.pause(0.001)

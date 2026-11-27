@@ -1,4 +1,5 @@
 import os
+import time as timer
 
 import numpy as np
 from filterpy.monte_carlo import systematic_resample
@@ -198,6 +199,29 @@ def estimate(particles):
     return est_x, est_y, est_yaw
 
 
+# Μετρικές απέναντι στην αληθινή θέση (27 Νοε 2026, ζήτημα της συνάντησης 13 Νοε). Δεν αλλάζουν το φίλτρο:
+# μόνο μετράνε. Τυπώνονται στο τέλος και φαίνονται ζωντανά στο παράθυρο του --show.
+INSIDE_95 = 5.991          # χ² με 2 βαθμούς ελευθερίας στο 95%: όριο της έλλειψης του 95%
+WRONG_ERROR = 3.0          # m: «σίγουρο αλλά λάθος» = λάθος πάνω από 3 m ...
+WRONG_SPREAD = 1.5         # m: ... ενώ το άπλωμα των σωματιδίων είναι κάτω από 1,5 m (όπως στο try_stuck_fixes.py)
+FOUND_ERROR = 2.0          # m: το φίλτρο «βρήκε» τη θέση όταν το λάθος μένει κάτω από 2 m ...
+FOUND_HOLD = 10.0          # s: ... για τουλάχιστον 10 s συνέχεια
+
+
+def step_metrics(particles, est_x, est_y, true_x, true_y, true_yaw):
+    """Οι μετρικές ενός βήματος: λάθος, κατά μήκος και εγκάρσια, άπλωμα, και αν η αλήθεια είναι μέσα στο 95%."""
+    dx, dy = est_x - true_x, est_y - true_y
+    cov = np.cov(particles[:, :2].T) + 1e-9 * np.eye(2)       # άπλωμα των σωματιδίων (το 1e-9 για να αντιστρέφεται)
+    truth_offset = np.array([true_x - est_x, true_y - est_y])
+    return dict(
+        error=np.hypot(dx, dy),
+        along=dx * np.cos(true_yaw) + dy * np.sin(true_yaw),    # + = το φίλτρο είναι μπροστά από το αυτοκίνητο
+        cross=-dx * np.sin(true_yaw) + dy * np.cos(true_yaw),   # + = δεξιά του αυτοκινήτου (στο CARLA το y είναι προς τα δεξιά)
+        spread=np.sqrt(cov[0, 0] + cov[1, 1]),
+        inside=truth_offset @ np.linalg.solve(cov, truth_offset) < INSIDE_95,
+        cov=cov)
+
+
 
 pos_sigma = cfg.pos_sigma
 gps_sigma = cfg.gps_sigma
@@ -274,6 +298,21 @@ last_fix, last_fix_time = None, 0.0   # η τελευταία μέτρηση GPS
 stopped_gyro_sum = 0.0     # άθροισμα των μετρήσεων του γυροσκοπίου όταν οι τροχοί λένε 0 (για το bias)
 stopped_gyro_count = 0     # πόσες τέτοιες μετρήσεις
 
+# Χρόνος (--timing, 20 Νοε 2026): πόσο κρατάει κάθε κομμάτι του βήματος του φίλτρου. Μετράει μόνο το φίλτρο, όχι τον
+# «κόσμο» (θόρυβος GPS, πυξίδας) ούτε τη ζωγραφική του --show. Η μέτρηση της κάμερας λωρίδων μετριέται χωριστά: στην
+# πραγματικότητα τη βγάζει ο ανιχνευτής, όχι το φίλτρο.
+FILTER_PARTS = ["πρόβλεψη", "GPS", "πυξίδα", "λωρίδες", "εκτίμηση"]
+step_parts = []            # ένα λεξικό ανά βήμα: κομμάτι → δευτερόλεπτα
+metrics_log = []           # ανά βήμα: χρόνος, λάθος, κατά μήκος, εγκάρσια, άπλωμα, μέσα στο 95%
+
+
+def lap(part, name, t):
+    """Γράφει στο part πόσο κράτησε το κομμάτι name από τη στιγμή t και επιστρέφει την τωρινή στιγμή."""
+    now = timer.perf_counter()
+    part[name] = now - t
+    return now
+
+
 for i in range(len(data)):
     velocity = data["vel"][i]
     gt_x = data["gt_x"][i]
@@ -314,14 +353,18 @@ for i in range(len(data)):
             else:
                 particles = create_particles(fix[0], fix[1], pos_sigma, N)
         continue
+    part, t = {}, timer.perf_counter()
     particles = predict(particles, measured_velocity, duration, velocity_sigma, corrected_turn_rate, turn_rate_sigma)
+    t = lap(part, "πρόβλεψη", t)
     if fix is not None:
         gps_fixes.append((fix[0], fix[1], gt_x, gt_y))
         weights = update(particles, fix[0], fix[1], gps_sigma)
         particles, weights = resample(particles, weights)
+        t = lap(part, "GPS", t)
     if measured_yaw is not None:
         weights = compass_update(particles, measured_yaw, compass_sigma)
         particles, weights = resample(particles, weights)
+        t = lap(part, "πυξίδα", t)
     if camera is not None and i % LANE_EVERY == 0:
         # Η ψεύτικη κάμερα μετράει στην αληθινή θέση (κόσμος)· ο ανιχνευτής χρησιμοποιεί μόνο το frame της εικόνας.
         frame = int(data["frame"][i]) if "frame" in data.dtype.names else i   # οι καταγραφές πριν τις 30 Οκτ δεν έχουν frame
@@ -332,6 +375,7 @@ for i in range(len(data)):
         if not cfg.lane_angle:
             lane_angle = None
         lane_images += 1
+        t = lap(part, "κάμερα (μέτρηση)", t)
         # Έχει βρει το φίλτρο την κατεύθυνσή του; (πόσο «μαζεμένες» είναι οι κατευθύνσεις των particles)
         heading_known = np.hypot(np.mean(np.cos(particles[:, 2])), np.mean(np.sin(particles[:, 2]))) >= heading_gate
         if (measured_left is not None or measured_right is not None) and heading_known:
@@ -340,15 +384,20 @@ for i in range(len(data)):
             particles, weights = resample(particles, weights)
             particles[:, 0] += np.random.normal(0, LANE_JITTER, N)
             particles[:, 1] += np.random.normal(0, LANE_JITTER, N)
+        t = lap(part, "λωρίδες", t)
     est_x, est_y, est_yaw = estimate(particles)
+    t = lap(part, "εκτίμηση", t)
+    step_parts.append(part)
     estimates.append((est_x, est_y, est_yaw))
     truths.append((gt_x, gt_y, np.radians(gt_yaw)))
 
     time = data["sim_time"][i] - data["sim_time"][0]   # s από την αρχή της καταγραφής
+    metrics = step_metrics(particles, est_x, est_y, gt_x, gt_y, np.radians(gt_yaw))
+    metrics_log.append((time, metrics["error"], metrics["along"], metrics["cross"], metrics["spread"], metrics["inside"]))
     if fix is not None:
         last_fix, last_fix_time = fix, time
     if view is not None and time >= cfg.start * 60:
-        if not update_view(view, particles, (gt_x, gt_y), (est_x, est_y), last_fix, last_fix_time, time):
+        if not update_view(view, particles, (gt_x, gt_y), (est_x, est_y), last_fix, last_fix_time, time, metrics):
             view = None   # έκλεισες το παράθυρο: το φίλτρο συνεχίζει χωρίς ζωγραφική
 
 estimates = np.array(estimates)
@@ -390,9 +439,42 @@ side_error = np.abs(-(estimates[:, 0] - true_lane["x"]) * np.sin(true_lane_yaw)
 outside_junctions = ~true_lane["is_junction"]
 print("σωστή λωρίδα:", round(100 * np.mean(side_error[outside_junctions] < 1.75), 1),
       "% του χρόνου (εκτός διασταυρώσεων), πλάγιο λάθος διάμεσο", round(float(np.median(side_error[outside_junctions])), 2), "m")
+
+# Μετρικές απέναντι στην αλήθεια (27 Νοε 2026)
+m_time, m_err, m_along, m_cross, m_spread, m_inside = np.array(metrics_log, dtype=float).T
+print(f"θέση: μέσο {m_err.mean():.2f} m, διάμεσο {np.median(m_err):.2f} m, RMSE {np.sqrt(np.mean(m_err ** 2)):.2f} m, "
+      f"στο 95% του χρόνου κάτω από {np.percentile(m_err, 95):.2f} m, μέγιστο {m_err.max():.2f} m")
+for name, values, sign in (("κατά μήκος", m_along, "+ = μπροστά από το αυτοκίνητο"), ("εγκάρσια", m_cross, "+ = δεξιά")):
+    print(f"{name}: διάμεσο |λάθος| {np.median(np.abs(values)):.2f} m, στο 95% κάτω από {np.percentile(np.abs(values), 95):.2f} m, "
+          f"μέσο με πρόσημο {values.mean():+.2f} m ({sign})")
+print(f"ειλικρίνεια: η αλήθεια ήταν μέσα στο 95% του απλώματος το {100 * m_inside.mean():.1f}% του χρόνου (σωστό: κοντά στο 95%)· "
+      f"άπλωμα διάμεσο {np.median(m_spread):.2f} m, λάθος διάμεσο {np.median(m_err):.2f} m")
+wrong = (m_err > WRONG_ERROR) & (m_spread < WRONG_SPREAD)
+longest = run = 0
+for k in range(len(wrong)):
+    run = run + 1 if wrong[k] else 0
+    longest = max(longest, run)
+print(f"σίγουρο αλλά λάθος (λάθος > {WRONG_ERROR:g} m, άπλωμα < {WRONG_SPREAD:g} m): {100 * wrong.mean():.1f}% του χρόνου, "
+      f"μεγαλύτερο επεισόδιο {longest * duration:.0f} s")
+hold = int(round(FOUND_HOLD / duration))
+good = m_err < FOUND_ERROR
+found = next((k for k in range(len(good) - hold + 1) if good[k:k + hold].all()), None)
+print(f"βρήκε τη θέση (λάθος < {FOUND_ERROR:g} m για {FOUND_HOLD:g} s συνέχεια): "
+      + ("δεν τη βρήκε" if found is None else f"στα {m_time[found]:.0f} s από την αρχή της καταγραφής"))
 if camera is not None:
     print("κάμερα λωρίδων: χρησιμοποιήθηκε σε", round(100 * lane_measurements / lane_images), "% των εικόνων (1 τη στιγμή)")
 
+if cfg.timing:
+    total = np.array([sum(v for k, v in p.items() if k in FILTER_PARTS) for p in step_parts]) * 1000   # ms ανά βήμα
+    print(f"χρόνος του φίλτρου σε αυτόν τον υπολογιστή ({N} σωματίδια, {len(total)} βήματα των 0,05 s):")
+    for name in FILTER_PARTS + ["κάμερα (μέτρηση)"]:
+        ms = np.array([p[name] for p in step_parts if name in p]) * 1000
+        if len(ms):
+            print(f"  {name:<17} {ms.mean():7.3f} ms κάθε φορά, τρέχει στο {100 * len(ms) / len(total):3.0f}% των βημάτων")
+    print(f"  ένα βήμα:  μέσο {total.mean():.3f} ms, στο 99% κάτω από {np.percentile(total, 99):.3f} ms, "
+          f"χειρότερο {total.max():.3f} ms (διαθέσιμα: 50 ms)")
+    print(f"  ανά σωματίδιο: {1000 * total.mean() / N:.3f} μs (μέσο βήμα / {N})")
+    print(f"  πιο γρήγορα από τον πραγματικό χρόνο: {50 / total.mean():.0f} φορές")
 
 cfg.velocity_sigma, cfg.turn_rate_sigma, cfg.wheel_scale = velocity_sigma, turn_rate_sigma, wheel_scale   # ό,τι ίσχυσε τελικά
 print_settings(cfg)
