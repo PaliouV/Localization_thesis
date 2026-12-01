@@ -64,6 +64,9 @@ gps:
   gps_zones: true            # true = ζώνες της πόλης (MILD / MODERATE / STRONG)· false = όλη η πόλη ίδια
   gps_level: MODERATE        # με gps_zones false: ποιο επίπεδο παντού
   gps_warm_start: true       # το λάθος του GPS ξεκινά από τη συνηθισμένη του τιμή, όχι από 0
+  gps_model: v2              # v2 = το παλιό μοντέλο (gps_noise_v2.py, ζώνες με το χέρι)
+                             # profile = το νέο (gps_noise_profile.py, ζώνες από τα κτήρια, λάθη από το UrbanNav)· μόνο f9p
+  gps_scenario: normal       # μόνο με profile: normal = ίδια κάλυψη με το UrbanNav· harder = «ένα σκαλοπάτι πάνω»
 
 # ── Ο «κόσμος»: πυξίδα (compass_noise.py) ───────────────────────────────────
 # Αργό λάθος, ίδιο σε όλη την πόλη (δεν ακολουθεί τις ζώνες του GPS). Πηγές και υπολογισμός: compass_noise.py.
