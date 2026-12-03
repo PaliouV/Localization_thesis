@@ -19,7 +19,7 @@ CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.y
 RECEIVERS = ["f9p", "m8t"]
 CHOICES = {"receiver": RECEIVERS, "lane_source": ["fake", "detector"], "gps_level": ["MILD", "MODERATE", "STRONG"],
            "gps_model": ["v2", "profile"], "gps_scenario": ["normal", "harder"]}
-WHOLE_NUMBERS = {"seed", "particles", "lane_every", "compass_every"}
+WHOLE_NUMBERS = {"seed", "particles", "lane_every", "compass_every", "road_every"}
 HELP = {"csv": "ποια καταγραφή (όνομα αρχείου στον φάκελο drives/)", "seed": "τα «ζάρια» του φίλτρου και του θορύβου"}
 
 
@@ -59,8 +59,13 @@ def load_settings(argv=None):
             kind = str if isinstance(value, str) else int if name in WHOLE_NUMBERS else float
             parser.add_argument(flag, type=kind, default=None, choices=CHOICES.get(name), help=HELP.get(name))
     for name in per_receiver:
-        parser.add_argument("--" + name.replace("_", "-"), type=float, default=None,
-                            help="αντικαθιστά την τιμή του δέκτη που τρέχει")
+        flag = "--" + name.replace("_", "-")
+        if isinstance(config["filter"][RECEIVERS[0]][name], bool):
+            # διακόπτης ανά δέκτη (π.χ. wheel_scale_learn): --x / --no-x αλλάζει την τιμή του δέκτη που τρέχει
+            parser.add_argument(flag, action=argparse.BooleanOptionalAction, default=None,
+                                help="αντικαθιστά την τιμή του δέκτη που τρέχει")
+        else:
+            parser.add_argument(flag, type=float, default=None, help="αντικαθιστά την τιμή του δέκτη που τρέχει")
     args = vars(parser.parse_args(argv))
 
     for name in settings:

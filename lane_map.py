@@ -40,6 +40,14 @@ def nearest_lane_point(x, y):
     return distance, index
 
 
+def outside_lanes(x, y):
+    """Περιορισμός δρόμου (3 Δεκ 2026): πόσο ΕΞΩ από τις λωρίδες οδήγησης του χάρτη είναι ένα σημείο, σε m.
+    Απόσταση από το πιο κοντινό κέντρο λωρίδας μείον το μισό πλάτος της εκεί· 0 αν είναι μέσα σε λωρίδα.
+    Ένα σημείο ή πίνακες (π.χ. όλα τα particles)."""
+    distance, index = nearest_lane_point(x, y)
+    return np.maximum(0.0, distance - LANES["width"][index] / 2)
+
+
 def expected_line_distances(x, y, yaw):
     """Βήμα 2 (9 Νοε 2026): πόσο απέχει ένα σημείο από την αριστερή και τη δεξιά γραμμή της λωρίδας του.
 

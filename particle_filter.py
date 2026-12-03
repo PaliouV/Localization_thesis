@@ -7,7 +7,7 @@ from gps_noise_v2 import ZONES, GpsNoise
 from lane_camera import DetectorLaneCamera, FakeLaneCamera
 from pf_config import load_settings, print_settings
 from compass_noise import CompassNoise
-from lane_map import LANES, expected_line_distances, expected_line_types_and_angle, nearest_lane_point
+from lane_map import LANES, expected_line_distances, expected_line_types_and_angle, nearest_lane_point, outside_lanes
 
 # Ρυθμίσεις: config.yaml και από πάνω τα flags της εντολής (pf_config.py, 15 Νοε 2026).
 cfg = load_settings()
@@ -78,6 +78,26 @@ LANE_TYPE_WRONG = cfg.lane_type_wrong
 LANE_ANGLE_SIGMA = cfg.lane_angle_sigma      # μοίρες
 LANE_ANGLE_OUTLIER = cfg.lane_angle_outlier
 
+# Περιορισμός δρόμου (3 Δεκ 2026, διακόπτης road). Το αυτοκίνητο είναι πάντα πάνω σε λωρίδα οδήγησης: στις 19 καταγραφές
+# (863.923 θέσεις) η αληθινή θέση δεν βγήκε ποτέ έξω από τις λωρίδες του χάρτη (town10_lanes.csv)· το πιο κοντά στην
+# άκρη που έφτασε ήταν 1,06 m μέσα. Άρα ένα σωματίδιο έξω από τις λωρίδες (σε κτήριο, πεζοδρόμιο, πάρκο) σίγουρα κάνει
+# λάθος. Χωρίς τον κανόνα το φίλτρο δεν το ξέρει, και με κακή αρχή (π.χ. M8T) το σύννεφο μπορεί να μείνει μέσα σε κτήρια.
+# Πώς: 1 φορά το δευτερόλεπτο (ROAD_EVERY), για κάθε σωματίδιο, πόσο έξω από λωρίδα είναι (lane_map.outside_lanes:
+# απόσταση από το πιο κοντινό κέντρο λωρίδας μείον το μισό πλάτος της). Βάρος exp(-έξω²/2σ²) με σ = ROAD_SIGMA: μέσα σε
+# λωρίδα 1, 1 m έξω ~0,14, 2 m έξω ~0,0003 (σχεδόν σκληρό όριο· το σ είναι επιλογή, όχι ρύθμιση σε καταγραφές).
+# Αν είναι όλα μέσα, δεν γίνεται τίποτα (ούτε resample). Αν είναι ΟΛΑ έξω, επίσης τίποτα: ο χάρτης λέει μόνο ότι όλα
+# κάνουν λάθος, όχι ποιο είναι πιο σωστό. Πρώτη μορφή (3 Δεκ): τότε κρατούσε όσα ήταν πιο κοντά σε δρόμο. Στον M8T,
+# όταν όλο το σύννεφο έστριβε σε λάθος σημείο, έμενε ένα μόνο σωματίδιο (άπλωμα 0 m), που έπεφτε στον πιο κοντινό δρόμο,
+# συχνά λάθος, και έμενε εκεί σίγουρο: 2 τρεξίματα που πήγαιναν καλά (από 45) δεν βρήκαν ποτέ τη θέση.
+# Δοκιμή με αυτή τη μορφή (3 Δεκ, νέος θόρυβος GPS, πλήρες φίλτρο, 9 καταγραφές × 5 seeds, ανοιχτό έναντι κλειστού):
+#   F9P: καμία ουσιαστική διαφορά (το σύννεφό του σχεδόν ποτέ δεν βγαίνει από τον δρόμο).
+#   M8T: χειρότερα (μέσο λάθος 3,7 → 6,1 m, σωστή λωρίδα 91 → 87%, 2 τρεξίματα δεν βρήκαν ποτέ τη θέση). Αιτία: όταν
+#   ξεκινάει μακριά, το GPS τον τραβάει σιγά σιγά προς τη σωστή θέση ΜΕΣΑ από τα κτήρια. Με τον κανόνα, μόλις το σύννεφο
+#   ακουμπήσει τον πρώτο δρόμο, ό,τι φεύγει από αυτόν κόβεται, και μένει κλειδωμένο σε λάθος δρόμο (17:52 seed 0: 47 m
+#   μακριά στα 20 s και 50–95 m μέχρι το τέλος· χωρίς τον κανόνα τη βρήκε στα 138 s). Γι' αυτό ο διακόπτης είναι κλειστός.
+ROAD_EVERY = cfg.road_every
+ROAD_SIGMA = cfg.road_sigma
+
 np.random.seed(cfg.seed)   # ίδια «ζάρια» σε κάθε τρέξιμο, για να συγκρίνονται οι ρυθμίσεις δίκαια
 
 # Οι καταγραφές είναι στον φάκελο drives/ (από 9 Νοε 2026). Με --csv δίνεις μόνο το όνομα της καταγραφής·
@@ -89,8 +109,9 @@ data = np.genfromtxt(csv_path, delimiter=",", names=True)
 
 N = cfg.particles
 
-def create_particles(gps_x, gps_y, pos_sigma, N, compass_yaw=None, compass_sigma=None):
-    particles = np.zeros((N, 3))
+def create_particles(gps_x, gps_y, pos_sigma, N, compass_yaw=None, compass_sigma=None, wheel_sigma=None):
+    # Στήλες: x, y, yaw (rad). Με wheel_sigma (--wheel-scale-learn) και 4η: το λάθος κλίμακας των τροχών k (βλ. wheel_prior).
+    particles = np.zeros((N, 3 if wheel_sigma is None else 4))
     xs = np.random.normal(gps_x, pos_sigma, N)
     ys = np.random.normal(gps_y, pos_sigma, N)
     if compass_yaw is None:
@@ -103,19 +124,27 @@ def create_particles(gps_x, gps_y, pos_sigma, N, compass_yaw=None, compass_sigma
     particles[:, 0] = xs
     particles[:,1] = ys
     particles[:, 2]=yaws
+    if wheel_sigma is not None:
+        particles[:, 3] = np.random.normal(0, wheel_sigma, N)
     return particles
 
 
-def predict(particles, velocity, duration, velocity_sigma, turn_rate, turn_rate_sigma):
-    particle_velocity = np.random.normal(velocity,  velocity_sigma, N)
+def predict(particles, velocity, duration, velocity_sigma, turn_rate, turn_rate_sigma, wheel_step_sigma=0.0):
+    # Με 4η στήλη (--wheel-scale-learn): κάθε σωματίδιο διορθώνει τη μετρημένη ταχύτητα με το δικό του k,
+    # αφού μετρημένη = (1 + k) × αληθινή. Στο τέλος το k του αλλάζει λίγο στην τύχη (wheel_step_sigma).
+    learn = particles.shape[1] == 4
+    mean_velocity = velocity / (1 + particles[:, 3]) if learn else velocity
+    particle_velocity = np.random.normal(mean_velocity,  velocity_sigma, N)
     particle_turnrate = np.random.normal(turn_rate, turn_rate_sigma, N)
-    
+
     dx = particle_velocity * duration * np.cos(particles[:, 2])
     dy = particle_velocity * duration * np.sin(particles[:, 2])
 
     particles[:, 0] = particles[:, 0] + dx
     particles[:, 1] = particles[:, 1] + dy
     particles[:, 2] = particles[:, 2] + particle_turnrate * duration
+    if learn:
+        particles[:, 3] = particles[:, 3] + np.random.normal(0, wheel_step_sigma, N)
     return particles
 
 
@@ -178,6 +207,16 @@ def lane_update(particles, measured_left, measured_right, lane_sigma, left_type=
     return weights
 
 
+def road_update(particles, road_sigma):
+    """Βάρη από τον περιορισμό δρόμου (3 Δεκ 2026· εξήγηση στο ROAD_EVERY, πιο πάνω). None (= δεν αλλάζει τίποτα) αν
+    όλα τα σωματίδια είναι μέσα σε λωρίδα, ή αν είναι ΟΛΑ έξω: τότε ο χάρτης δεν λέει ποιο είναι το σωστό."""
+    outside = outside_lanes(particles[:, 0], particles[:, 1])      # m έξω από λωρίδα (0 = μέσα)
+    if np.all(outside == 0) or np.all(outside > 0):
+        return None
+    weights = np.exp(-outside**2 / (2 * road_sigma**2))           # μέσα σε λωρίδα 1 (υπάρχει τουλάχιστον ένα)
+    return weights / np.sum(weights)
+
+
 def resample(particles, weights):
     # systematic, όχι multinomial (αλλαγή 6 Νοε 2026). Τα βάρη είναι σχεδόν ίσα (ESS ~ 998 από 1000), και τότε:
     #   multinomial: διαλέγει στην τύχη και κρατάει ~630 διαφορετικά particles, τα άλλα χάνονται κάθε δευτερόλεπτο,
@@ -229,6 +268,28 @@ velocity_sigma = VELOCITY_SIGMA if cfg.velocity_sigma is None else cfg.velocity_
 turn_rate_sigma = TURN_RATE_SIGMA if cfg.turn_rate_sigma is None else cfg.turn_rate_sigma
 lane_sigma = cfg.lane_sigma
 duration = 0.05
+
+# Το λάθος κλίμακας των τροχών μέσα στο φίλτρο (3 Δεκ 2026). Διακόπτης wheel_scale_learn, ανά δέκτη στο config.yaml.
+# Ο «κόσμος» (πιο κάτω) βάζει στους τροχούς ένα ΣΤΑΘΕΡΟ λάθος κλίμακας k σε κάθε διαδρομή. Χωρίς αυτό, το φίλτρο το
+# περνάει για τυχαίο θόρυβο κάθε βήματος, που ισοφαρίζεται με τον χρόνο, ενώ το σταθερό λάθος μαζεύεται. Έτσι, με k ≠ 0,
+# το φίλτρο μένει πίσω ή πάει μπροστά στον δρόμο, και είναι πιο σίγουρο απ' όσο πρέπει. F9P, νέος θόρυβος GPS,
+# 9 καταγραφές × 10 seeds: η αλήθεια ήταν μέσα στο 95% του απλώματος μόνο το 84% του χρόνου, σχεδόν μόνο κατά μήκος.
+# Με τον διακόπτη ανοιχτό, κάθε σωματίδιο έχει 4η στήλη: το δικό του k. Ξεκινάει τυχαίο, με τυπικό μέγεθος από τις
+# πηγές (wheel_scale_sigma, το ίδιο νούμερο με τον «κόσμο», όπως με το bias του γυροσκοπίου). ΔΕΝ ξεκινάει από την
+# τιμή που έβγαλαν τα ζάρια του κόσμου. Τα σωματίδια με σωστό k μένουν κοντά στο GPS και στις λωρίδες και επιβιώνουν
+# στα resample, οπότε το φίλτρο «μαθαίνει» το k όσο οδηγεί.
+# wheel_step_sigma: σε κάθε βήμα το k κάθε σωματιδίου αλλάζει λίγο στην τύχη. Αλλιώς, μετά από πολλά resample, όλα τα
+# σωματίδια καταλήγουν με το ίδιο k και αυτό δεν διορθώνεται πια. Μέγεθος: σε wheel_scale_drift δευτερόλεπτα η αλλαγή
+# φτάνει όσο το τυπικό k (επιλογή, όχι ρύθμιση σε καταγραφές).
+# Αποτελέσματα (νέος θόρυβος GPS, πλήρες φίλτρο = λωρίδες από τον ανιχνευτή + πυξίδα, 9 καταγραφές × 10 seeds):
+#   F9P: η αλήθεια μέσα στο 95% του απλώματος 84 → 93% του χρόνου, διάμεσο λάθος 0,64 → 0,50 m, σωστή λωρίδα ίδια.
+#     Στο τέλος το k του φίλτρου απέχει ~0,07% από του κόσμου. Έλεγχος ότι δεν «κλέβει»: με το k του κόσμου επίτηδες
+#     ±2% (4 φορές το τυπικό) το βρίσκει κι αυτό, αλλά σε ~10 λεπτά· χωρίς τη μάθηση η αλήθεια ήταν μέσα μόνο ~10%.
+#   M8T: χειρότερα (μέσα 83 → 77%, σωστή λωρίδα 89,5 → 83%). Το φίλτρο του M8T σχεδόν δεν ακούει το GPS (gps_sigma 200),
+#     άρα δεν έχει κάτι που να του λέει πόσο προχώρησε στον δρόμο, και το k δεν μαθαίνεται.
+#   Απόφαση 3 Δεκ 2026: ανοιχτό στον F9P, κλειστό (προς το παρόν) στον M8T. Κλειστό = το φίλτρο ακριβώς όπως πριν.
+wheel_prior = cfg.wheel_scale_sigma if cfg.wheel_scale_learn else None
+wheel_step_sigma = cfg.wheel_scale_sigma * np.sqrt(duration / cfg.wheel_scale_drift)
 
 # Θόρυβος γυροσκοπίου: ο «κόσμος», ΟΧΙ το φίλτρο (το φίλτρο δεν τα ξέρει αυτά, έχει το δικό του turn_rate_sigma).
 # Xsens MTi-10 (το IMU του UrbanNav), datasheet MTi 10-series σελ. 2:
@@ -307,7 +368,7 @@ stopped_gyro_count = 0     # πόσες τέτοιες μετρήσεις
 # Χρόνος (--timing, 20 Νοε 2026): πόσο κρατάει κάθε κομμάτι του βήματος του φίλτρου. Μετράει μόνο το φίλτρο, όχι τον
 # «κόσμο» (θόρυβος GPS, πυξίδας) ούτε τη ζωγραφική του --show. Η μέτρηση της κάμερας λωρίδων μετριέται χωριστά: στην
 # πραγματικότητα τη βγάζει ο ανιχνευτής, όχι το φίλτρο.
-FILTER_PARTS = ["πρόβλεψη", "GPS", "πυξίδα", "λωρίδες", "εκτίμηση"]
+FILTER_PARTS = ["πρόβλεψη", "GPS", "πυξίδα", "λωρίδες", "δρόμος", "εκτίμηση"]
 step_parts = []            # ένα λεξικό ανά βήμα: κομμάτι → δευτερόλεπτα
 metrics_log = []           # ανά βήμα: χρόνος, λάθος, κατά μήκος, εγκάρσια, άπλωμα, μέσα στο 95%
 
@@ -355,12 +416,13 @@ for i in range(len(data)):
     if particles is None:
         if fix is not None:
             if cfg.compass_start and measured_yaw is not None:
-                particles = create_particles(fix[0], fix[1], pos_sigma, N, measured_yaw, compass_sigma)
+                particles = create_particles(fix[0], fix[1], pos_sigma, N, measured_yaw, compass_sigma, wheel_sigma=wheel_prior)
             else:
-                particles = create_particles(fix[0], fix[1], pos_sigma, N)
+                particles = create_particles(fix[0], fix[1], pos_sigma, N, wheel_sigma=wheel_prior)
         continue
     part, t = {}, timer.perf_counter()
-    particles = predict(particles, measured_velocity, duration, velocity_sigma, corrected_turn_rate, turn_rate_sigma)
+    particles = predict(particles, measured_velocity, duration, velocity_sigma, corrected_turn_rate, turn_rate_sigma,
+                        wheel_step_sigma)
     t = lap(part, "πρόβλεψη", t)
     if fix is not None:
         gps_fixes.append((fix[0], fix[1], gt_x, gt_y))
@@ -391,6 +453,11 @@ for i in range(len(data)):
             particles[:, 0] += np.random.normal(0, LANE_JITTER, N)
             particles[:, 1] += np.random.normal(0, LANE_JITTER, N)
         t = lap(part, "λωρίδες", t)
+    if cfg.road and i % ROAD_EVERY == 0:
+        weights = road_update(particles, ROAD_SIGMA)
+        if weights is not None:
+            particles, weights = resample(particles, weights)
+        t = lap(part, "δρόμος", t)
     est_x, est_y, est_yaw = estimate(particles)
     t = lap(part, "εκτίμηση", t)
     step_parts.append(part)
@@ -445,6 +512,11 @@ side_error = np.abs(-(estimates[:, 0] - true_lane["x"]) * np.sin(true_lane_yaw)
 outside_junctions = ~true_lane["is_junction"]
 print("σωστή λωρίδα:", round(100 * np.mean(side_error[outside_junctions] < 1.75), 1),
       "% του χρόνου (εκτός διασταυρώσεων), πλάγιο λάθος διάμεσο", round(float(np.median(side_error[outside_junctions])), 2), "m")
+# Εκτός δρόμου (3 Δεκ 2026): πόσο συχνά η εκτίμηση ήταν έξω από τις λωρίδες του χάρτη (π.χ. μέσα σε κτήριο), με ή χωρίς
+# τον περιορισμό δρόμου. Η αλήθεια δεν βγαίνει ποτέ έξω (βλ. ROAD_EVERY).
+estimate_outside = outside_lanes(estimates[:, 0], estimates[:, 1])
+print(f"εκτός δρόμου: η εκτίμηση ήταν έξω από τις λωρίδες του χάρτη το {100 * np.mean(estimate_outside > 0):.1f}% "
+      f"του χρόνου, το πολύ {estimate_outside.max():.1f} m έξω")
 
 # Μετρικές απέναντι στην αλήθεια (27 Νοε 2026)
 m_time, m_err, m_along, m_cross, m_spread, m_inside = np.array(metrics_log, dtype=float).T
@@ -469,6 +541,9 @@ print(f"βρήκε τη θέση (λάθος < {FOUND_ERROR:g} m για {FOUND_H
       + ("δεν τη βρήκε" if found is None else f"στα {m_time[found]:.0f} s από την αρχή της καταγραφής"))
 if camera is not None:
     print("κάμερα λωρίδων: χρησιμοποιήθηκε σε", round(100 * lane_measurements / lane_images), "% των εικόνων (1 τη στιγμή)")
+if cfg.wheel_scale_learn:
+    print(f"τροχοί: λάθος κλίμακας του κόσμου {100 * wheel_scale:+.2f}%, το φίλτρο το βρήκε {100 * np.mean(particles[:, 3]):+.2f}% "
+          f"(άπλωμα των σωματιδίων {100 * np.std(particles[:, 3]):.2f}%)")
 
 if cfg.timing:
     total = np.array([sum(v for k, v in p.items() if k in FILTER_PARTS) for p in step_parts]) * 1000   # ms ανά βήμα
