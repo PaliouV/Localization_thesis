@@ -1,5 +1,6 @@
 """
-Σύγκριση του παλιού και του νέου θορύβου GPS στο φίλτρο (29 Νοε 2026, branch gps-noise-profile). Μόνο F9P.
+Σύγκριση του παλιού και του νέου θορύβου GPS στο φίλτρο (29 Νοε 2026, branch gps-noise-profile).
+Δέκτης: F9P (προεπιλογή) ή M8T με --receiver m8t (3 Δεκ 2026).
 
 Θόρυβος GPS:  v2 (παλιό, ζώνες με το χέρι) · profile normal · profile harder («ένα σκαλοπάτι πάνω»)
 Φίλτρο:       «μόνο GPS» (χωρίς λωρίδες, χωρίς πυξίδα) · «πλήρες» (λωρίδες από τον ανιχνευτή + πυξίδα)
@@ -7,11 +8,13 @@
 Seeds:        0–19
 
 Κάθε τρέξιμο ~6 s· 3 × 2 × 9 × 20 = 1080 τρεξίματα, 8 μαζί → ~15 λεπτά στο Mac.
-Γράφει κάθε τρέξιμο στο compare_gps_models.csv (μία γραμμή, μόλις τελειώσει) και στο τέλος τυπώνει περίληψη.
+Γράφει κάθε τρέξιμο στο compare_gps_models.csv (M8T: compare_gps_models_m8t.csv), μία γραμμή μόλις τελειώσει,
+και στο τέλος τυπώνει περίληψη.
 Αν σταματήσει στη μέση, ξανατρέχοντάς το συνεχίζει από εκεί που έμεινε (παραλείπει ό,τι υπάρχει ήδη στο CSV).
 
     python3 compare_gps_models.py              # τρέχει (ή συνεχίζει) και τυπώνει περίληψη
     python3 compare_gps_models.py --summary    # μόνο η περίληψη από το CSV
+    python3 compare_gps_models.py --receiver m8t [--summary]    # το ίδιο για τον M8T (δικό του CSV)
 """
 
 import csv
@@ -25,7 +28,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "compare_gps_models.csv")
+RECEIVER = sys.argv[sys.argv.index("--receiver") + 1] if "--receiver" in sys.argv else "f9p"
+if RECEIVER not in ("f9p", "m8t"):
+    sys.exit("--receiver: f9p ή m8t")
+OUT = os.path.join(HERE, "compare_gps_models.csv" if RECEIVER == "f9p" else f"compare_gps_models_{RECEIVER}.csv")
 DRIVES = sorted(os.path.basename(p).replace("_lanes.csv", ".csv") for p in glob.glob(os.path.join(HERE, "drives", "*_lanes.csv")))
 SEEDS = range(20)
 NOISE = {"v2": ["--gps-model", "v2"],
@@ -50,7 +56,7 @@ FIELDS = ["noise", "setup", "drive", "seed"] + list(PATTERNS) + ["found_s"]
 
 
 def run(noise, setup, drive, seed):
-    out = subprocess.run([sys.executable, os.path.join(HERE, "particle_filter.py"), "--receiver", "f9p",
+    out = subprocess.run([sys.executable, os.path.join(HERE, "particle_filter.py"), "--receiver", RECEIVER,
                           "--csv", drive, "--seed", str(seed)] + NOISE[noise] + SETUP[setup],
                          capture_output=True, text=True, cwd=HERE).stdout
     row = {"noise": noise, "setup": setup, "drive": drive, "seed": seed}
@@ -72,7 +78,7 @@ def done_keys():
 def summary():
     with open(OUT) as f:
         rows = list(csv.DictReader(f))
-    print(f"\n{len(rows)} τρεξίματα. Κάθε κελί: μέσος όρος στα τρεξίματα (καταγραφές × seeds).")
+    print(f"\nδέκτης {RECEIVER}, {len(rows)} τρεξίματα. Κάθε κελί: μέσος όρος στα τρεξίματα (καταγραφές × seeds).")
     print(f"  {'φίλτρο':<9} {'θόρυβος':<7} {'n':>4} | {'GPS':>5} | {'μέσο':>5} {'διάμ.':>5} {'95%':>5} {'μέγ.':>5} | "
           f"{'μέσα95':>6} {'σίγ.λάθ':>7} | {'βρήκε s':>7} {'δεν βρ.':>7}")
     for setup in SETUP:
