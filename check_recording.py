@@ -5,7 +5,9 @@
   - το CSV: διάρκεια προσομοίωσης, βήμα χρόνου, στάσεις
   - πόσο αργή ήταν η καταγραφή: πραγματικός χρόνος (από το όνομα του CSV ως την τελευταία εγγραφή του)
   - τις εικόνες, αν υπάρχουν: πλήθος ανά κάμερα, κάθε πόσα frames, αν ταιριάζουν με τα frames του CSV,
-    χώρος, και ότι μία κανονική και μία «αλήθειας» ανοίγουν σωστά
+    χώρος, και ότι ένα δείγμα από κάθε είδος ανοίγει σωστά
+  - το βάθος (καταγραφές από 4 Δεκ 2026, χωρίς κανονική RGB): κάθε εικόνα βάθους έχει semantic με το ίδιο frame,
+    οι 4 κάμερες σώθηκαν στις ίδιες στιγμές, και οι αποστάσεις του δείγματος είναι λογικές
 
     ~/carla-env/bin/python check_recording.py                       (η πιο πρόσφατη καταγραφή)
     ~/carla-env/bin/python check_recording.py drive_2026-10-30_10-00-00.csv
@@ -75,14 +77,41 @@ for folder in folders:
           f"χωρίς γραμμή στο CSV: {missing}")
 print(f"  ΣΥΝΟΛΟ {total_mb / 1000:.1f} GB → για 30 λεπτά προσομοίωσης ~{total_mb / 1000 * 1800 / sim_s:.0f} GB")
 
-# Ανοίγουν οι εικόνες; (μία κανονική, μία «αλήθειας»)
+# Βάθος (από 4 Δεκ 2026): ο ανιχνευτής κτηρίων διαβάζει μαζί το βάθος και τη semantic του ΙΔΙΟΥ frame, και τις 4
+# κάμερες της ίδιας στιγμής. Άρα: κάθε εικόνα βάθους πρέπει να έχει semantic με το ίδιο frame, και οι 4 κάμερες
+# βάθους να έχουν σωθεί στα ίδια frames.
+depth_folders = [f for f in folders if os.path.basename(f).endswith("_depth")]
+if depth_folders:
+    def frames_in(folder):
+        return {int(os.path.splitext(os.path.basename(f))[0]) for f in glob.glob(os.path.join(folder, "*.png"))}
+
+    print("\nΒάθος:")
+    depth_frames = {}
+    for folder in depth_folders:
+        name = os.path.basename(folder)[:-len("_depth")]
+        depth_frames[name] = frames_in(folder)
+        without = depth_frames[name] - frames_in(os.path.join(img_dir, f"{name}_semantic"))
+        print(f"  {name:<6} {len(depth_frames[name]):6d} εικόνες βάθους, χωρίς semantic στο ίδιο frame: {len(without)}")
+    same = len({frozenset(f) for f in depth_frames.values()}) == 1
+    print(f"  οι κάμερες βάθους σώθηκαν στα ίδια frames: {'ναι' if same else 'ΟΧΙ'}")
+
+# Ανοίγουν οι εικόνες; (ένα δείγμα από κάθε είδος που υπάρχει· οι καταγραφές από 4 Δεκ 2026 δεν έχουν rgb)
 try:
     import cv2
-    for kind, ext in (("rgb", "jpg"), ("semantic", "png")):
+    for kind, ext in (("rgb", "jpg"), ("semantic", "png"), ("depth", "png")):
         sample = sorted(glob.glob(os.path.join(img_dir, f"front_{kind}", f"*.{ext}")))
         if sample:
             im = cv2.imread(sample[len(sample) // 2], cv2.IMREAD_UNCHANGED)
-            extra = f", κατηγορίες: {sorted(np.unique(im).tolist())}" if kind == "semantic" else ""
+            extra = ""
+            if kind == "semantic":
+                extra = f", κατηγορίες: {sorted(np.unique(im).tolist())}"
+            elif kind == "depth":                     # cm σε 16 bit· 65535 = πολύ μακριά (ουρανός)
+                far = im == 65535
+                meters = im[~far] / 100.0
+                extra = f", {im.dtype}, «πολύ μακριά» (ουρανός) {100 * far.mean():.0f}% των pixels"
+                if meters.size:
+                    extra += (f", οι υπόλοιπες αποστάσεις: ελάχιστη {meters.min():.2f} m, διάμεση {np.median(meters):.1f} m, "
+                              f"μέγιστη {meters.max():.1f} m")
             print(f"  δείγμα front_{kind}: σχήμα {im.shape}{extra}")
 except ImportError:
     print("  (χωρίς cv2: δεν ελέγχθηκε αν ανοίγουν οι εικόνες)")

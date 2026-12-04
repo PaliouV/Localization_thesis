@@ -104,18 +104,25 @@ if args.cameras:
         "right": (box.location.x - 0.30 * box.extent.x, 0.85 * box.extent.y)}
     YAW = {"front": 0, "right": 90, "rear": 180, "left": -90}   # CARLA: yaw 90 = προς τα δεξιά του οχήματος
 
-    camera_bps = {"rgb": blueprint_library.find('sensor.camera.rgb'),
-                  "semantic": blueprint_library.find('sensor.camera.semantic_segmentation')}
+    # Σε κάθε θέση δύο κάμερες, στο ίδιο ακριβώς σημείο (από 4 Δεκ 2026):
+    #   semantic: ο αριθμός κατηγορίας κάθε pixel (π.χ. 24 = βαφή του δρόμου): για τις λωρίδες και τα κτήρια.
+    #             Το CARLA τον παίρνει από τον 3D κόσμο, όχι από την κανονική εικόνα.
+    #   depth:    η απόσταση κάθε pixel από την κάμερα: για τα κτήρια (πόσο μακριά είναι). Σώζεται 1 φορά το
+    #             δευτερόλεπτο (βλ. DEPTH_EVERY).
+    # Η κανονική (RGB) βγήκε στις 4 Δεκ 2026: δεν τη χρησιμοποιούσε τίποτα και έπιανε ~27 από τα ~30 GB κάθε
+    # καταγραφής 30 λεπτών. Οι παλιές καταγραφές την έχουν· ο κώδικάς της είναι στο git (commit 6e71e40).
+    camera_bps = {"semantic": blueprint_library.find('sensor.camera.semantic_segmentation'),
+                  "depth": blueprint_library.find('sensor.camera.depth')}
     for bp in camera_bps.values():
         bp.set_attribute('image_size_x', '1280')
         bp.set_attribute('image_size_y', '960')
         bp.set_attribute('fov', '90')
-        bp.set_attribute('sensor_tick', '0.1')       # 10 εικόνες το δευτερόλεπτο
+        bp.set_attribute('sensor_tick', '0.1')       # 10 εικόνες το δευτερόλεπτο (και το βάθος: βλ. DEPTH_EVERY)
 
     for name in POS:
         x, y = POS[name]
         tf = carla.Transform(carla.Location(x=x, y=y, z=roof_z), carla.Rotation(pitch=0, yaw=YAW[name]))
-        for kind, bp in camera_bps.items():           # κανονική και «αλήθειας» στο ίδιο ακριβώς σημείο
+        for kind, bp in camera_bps.items():           # semantic και βάθος στο ίδιο ακριβώς σημείο
             cam = world.spawn_actor(bp, tf, attach_to=vehicle)
             q = queue.Queue()
             cam.listen(q.put)
@@ -132,10 +139,27 @@ writer = csv.writer (csv_file)
 writer.writerow(["frame", "sim_time", "gt_x", "gt_y", "gt_yaw", "vel", "gps_lat", "gps_lon", "gps_alt", "acc_x",
                  "acc_y", "acc_z", "gyro_x", "gyro_y", "gyro_z", "compass"])
 
-# Εικόνες: φάκελος με το ίδιο όνομα με το CSV, και μέσα ένας υποφάκελος ανά κάμερα (π.χ. front_rgb/).
+# Εικόνες: φάκελος με το ίδιο όνομα με το CSV, και μέσα ένας υποφάκελος ανά κάμερα (π.χ. front_semantic/).
 img_dir = csv_name[:-len(".csv")]
 for name, kind, cam, q in cameras:
     os.makedirs(os.path.join(img_dir, f"{name}_{kind}"), exist_ok=True)
+
+# Βάθος: σώζεται 1 στις 10 εικόνες, δηλαδή 1 φορά το δευτερόλεπτο, όσο συχνά χρησιμοποιεί τα κτήρια το φίλτρο
+# (απόφαση 4 Δεκ 2026· και τις 10 θα ήταν έως ~180 GB ανά 30 λεπτά). Η κάμερα όμως βγάζει 10 τη στιγμή, όπως η
+# semantic: έτσι κάθε εικόνα βάθους έχει semantic με το ΙΔΙΟ frame (ο ανιχνευτής κτηρίων τις διαβάζει μαζί). Με άλλο
+# sensor_tick οι στιγμές των δύο θα μπορούσαν να ξεφεύγουν μεταξύ τους.
+DEPTH_EVERY = 10
+depth_count = {}                                          # ανά κάμερα: πόσες εικόνες βάθους έχουν φτάσει
+
+
+def depth_to_cm(pixels):
+    """Εικόνα βάθους του CARLA (B, G, R, A) → απόσταση σε cm, ακέραιοι 16 bit. Το CARLA γράφει την απόσταση κάθε pixel
+    από την κάμερα (z-buffer) στα R, G, B: μέτρα = 1000 · (R + G·256 + B·256²) / (256³ − 1)
+    (sources/CARLA_ref_sensors_ue4-dev.md, «Depth camera»). Σε cm: ακρίβεια 1 cm, ως ~655 m· ό,τι είναι πιο μακριά
+    (π.χ. ο ουρανός, 1000 m) γίνεται 65535."""
+    p = pixels.astype(np.uint32)
+    meters = 1000.0 * (p[:, :, 2] + p[:, :, 1] * 256 + p[:, :, 0] * 65536) / (256 ** 3 - 1)
+    return np.minimum(np.round(meters * 100), 65535).astype(np.uint16)
 
 
 def save_images():
@@ -143,14 +167,17 @@ def save_images():
     for name, kind, cam, q in cameras:
         while not q.empty():                              # μόνο ό,τι έχει ήδη φτάσει — δεν περιμένουμε
             image = q.get()
+            if kind == "depth":
+                depth_count[name] = depth_count.get(name, 0) + 1
+                if (depth_count[name] - 1) % DEPTH_EVERY:  # σώζονται η 1η, η 11η, η 21η, ...: 1 φορά το δευτερόλεπτο
+                    continue
             pixels = np.frombuffer(image.raw_data, dtype=np.uint8).reshape((image.height, image.width, 4))   # B, G, R, A
             folder = os.path.join(img_dir, f"{name}_{kind}")
-            if kind == "rgb":
-                bgr = np.ascontiguousarray(pixels[:, :, :3])
-                cv2.imwrite(os.path.join(folder, f"{image.frame}.jpg"), bgr, [cv2.IMWRITE_JPEG_QUALITY, 95])
-            else:                                         # «αλήθειας»: ο αριθμός κατηγορίας είναι στο κόκκινο κανάλι
+            if kind == "semantic":                        # ο αριθμός κατηγορίας είναι στο κόκκινο κανάλι
                 tags = np.ascontiguousarray(pixels[:, :, 2])
                 cv2.imwrite(os.path.join(folder, f"{image.frame}.png"), tags)
+            else:                                         # βάθος: PNG 16 bit, σε cm (βλ. depth_to_cm)
+                cv2.imwrite(os.path.join(folder, f"{image.frame}.png"), depth_to_cm(pixels))
 
 start_time = None                                         # χρόνος προσομοίωσης στην αρχή (για το --minutes)
 try:
