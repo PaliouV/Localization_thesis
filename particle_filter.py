@@ -30,6 +30,21 @@ cfg = load_settings()
 #   M8T: 5, από 50. Δοκιμάστηκαν 5, 15, 50, με επιλογή στις 4 καταγραφές με φανάρια (21 Οκτ) και έλεγχο
 #   στις 30 Οκτ (και 21 Οκτ). Το 5 και το 15 βγήκαν κοντά, με το 5 λίγο καλύτερο, και τα δύο καθαρά καλύτερα
 #   από το 50. Ο M8T σχεδόν δεν ακούει το GPS, άρα μετράει πολύ η αρχή: μαζεμένο σύννεφο γύρω από την πρώτη μέτρηση.
+# pos_sigma_buildings: η αρχή όταν είναι ανοιχτά τα κτήρια (buildings), 4 Δεκ 2026. Με buildings το --pos-sigma δεν
+# αλλάζει την αρχή· την αλλάζει το --pos-sigma-buildings.
+#   M8T: 20. Η πρώτη μέτρηση του M8T μπορεί να απέχει δεκάδες m. Με αρχή 5 m κανένα σωματίδιο δεν είναι κοντά στο
+#   αυτοκίνητο, και τα κτήρια διαλέγουν το «λιγότερο λάθος» σημείο: το φίλτρο γίνεται σίγουρο σε λάθος θέση. Με
+#   φαρδύτερη αρχή κάποια σωματίδια πέφτουν κοντά στο αυτοκίνητο, και τα κτήρια τα αναγνωρίζουν.
+#   Το 20 βγαίνει από τα δεδομένα του M8T (UrbanNav, gnss_sim/urbannav/profile_seconds.csv, 6 καταγραφές): διάμεσο
+#   λάθος 18,3 m στο πρώτο λεπτό κάθε καταγραφής και 27,7 m σε ανοιχτά σημεία (κάλυψη ουρανού < 80%) → σ 15,5–23,5 m
+#   (λάθος σε 2 διαστάσεις με σ ανά άξονα: διάμεσο = 1,18 σ).
+#   Δοκιμή 4 Δεκ με την ψεύτικη κάμερα (9 καταγραφές × seeds 0–4, προφίλ GPS normal, λωρίδες ανιχνευτή + πυξίδα): μέσο
+#   λάθος 3,70 m χωρίς κτήρια, 4,23 m με κτήρια και αρχή 5 m, 0,90 m με 20 m. Το 30 έδωσε 1,07 m, ίδιο ανά τρέξιμο
+#   (η διαφορά έρχεται μόνο από τις αρχές ~70 m, όπου κερδίζει πότε το ένα πότε το άλλο).
+#   ⚠️ Πολύ μακρινές πρώτες μετρήσεις (100+ m, σπάνιες στα δεδομένα) δεν τις καλύπτει ούτε το 20 ούτε το 30.
+#   F9P: 3, όσο το pos_sigma· με κτήρια και 3 m βελτιώθηκε σε κάθε τρέξιμο της ίδιας δοκιμής.
+#   Χωρίς κτήρια μένει το pos_sigma: εκεί τίποτα δεν διαλέγει το σωστό σημείο μέσα σε φαρδύ σύννεφο, και η φαρδιά
+#   αρχή ήταν χειρότερη (3 Δεκ 2026: 5 / 15 / 30 / 50 m).
 # Οι τιμές είναι στο config.yaml (filter: f9p / m8t).
 
 # Τι «πιστεύει» το φίλτρο για την ταχύτητα και το γυροσκόπιο. Βγαίνουν από τους ΑΙΣΘΗΤΗΡΕΣ, όχι από ρύθμιση σε
@@ -97,6 +112,29 @@ LANE_ANGLE_OUTLIER = cfg.lane_angle_outlier
 #   μακριά στα 20 s και 50–95 m μέχρι το τέλος· χωρίς τον κανόνα τη βρήκε στα 138 s). Γι' αυτό ο διακόπτης είναι κλειστός.
 ROAD_EVERY = cfg.road_every
 ROAD_SIGMA = cfg.road_sigma
+
+# Κάμερα βάθους κτηρίων (4 Δεκ 2026, διακόπτης buildings). Γιατί: οι λωρίδες διορθώνουν τη θέση ΕΓΚΑΡΣΙΑ (σε ποια
+# λωρίδα), όχι ΚΑΤΑ ΜΗΚΟΣ του δρόμου, γιατί οι γραμμές μοιάζουν ίδιες σε όλο το μήκος του. Τα κτήρια γύρω γύρω (γωνίες,
+# κενά ανάμεσά τους, το κτήριο στο τέλος του δρόμου) αλλάζουν από σημείο σε σημείο.
+# Μέτρηση: building_map.py (72 ακτίνες γύρω από το αυτοκίνητο, σε καθεμία η απόσταση ως το πρώτο κτήριο ή «τίποτα»).
+# Για τώρα ψεύτικη κάμερα (building_camera.py), που μετράει στον ίδιο χάρτη με το φίλτρο: αισιόδοξη.
+# Πώς: 1 φορά το δευτερόλεπτο (BUILDING_EVERY), για κάθε σωματίδιο, τι θα μετρούσε η κάμερα αν το αυτοκίνητο ήταν εκεί,
+# και σε κάθε ακτίνα:
+#   κάμερα και χάρτης βρίσκουν κτήριο: exp(-λάθος²/2σ²), με σ = BUILDING_SIGMA + BUILDING_SIGMA_REL × μετρημένη απόσταση
+#     (ίδιο σ για όλα τα σωματίδια), ανακατεμένο με μια μικρή σταθερή πιθανότητα (BUILDING_OUTLIER) για τις εντελώς
+#     λάθος ακτίνες, όπως η γωνία λωρίδας
+#   η κάμερα βρίσκει κτήριο, ο χάρτης όχι: BUILDING_OUTLIER
+#   ο χάρτης έχει κτήριο, η κάμερα δεν το βρίσκει: BUILDING_MISS_PROB (κρυμμένο πίσω από δέντρο ή αυτοκίνητο)
+#   κανένας από τους δύο: 1
+# Οι ακτίνες πολλαπλασιάζονται (άθροισμα λογαρίθμων) σαν να ήταν ανεξάρτητες. ⚠️ Δεν είναι (διπλανές ακτίνες βλέπουν την
+# ίδια πρόσοψη), οπότε το φίλτρο μπορεί να γίνει πιο σίγουρο απ' όσο πρέπει. Τα νούμερα (config.yaml) είναι επιλογές για
+# την πρώτη δοκιμή, όχι ρύθμιση.
+# Μπαίνει πριν από τις λωρίδες: έτσι μετά το resample των κτηρίων έρχεται και το LANE_JITTER των λωρίδων (όταν τρέχουν).
+BUILDING_EVERY = cfg.building_every
+BUILDING_SIGMA = cfg.building_sigma           # m
+BUILDING_SIGMA_REL = cfg.building_sigma_rel
+BUILDING_OUTLIER = cfg.building_outlier
+BUILDING_MISS_PROB = cfg.building_miss_prob
 
 np.random.seed(cfg.seed)   # ίδια «ζάρια» σε κάθε τρέξιμο, για να συγκρίνονται οι ρυθμίσεις δίκαια
 
@@ -217,6 +255,21 @@ def road_update(particles, road_sigma):
     return weights / np.sum(weights)
 
 
+def building_update(particles, measured):
+    """Βάρη από την κάμερα κτηρίων (4 Δεκ 2026· εξήγηση στο BUILDING_EVERY, πιο πάνω). measured: μία απόσταση ανά ακτίνα
+    (m), ή NaN όπου η κάμερα δεν είδε κτήριο."""
+    expected = camera_rays(particles[:, 0], particles[:, 1], particles[:, 2], cfg.building_ray_step,
+                           cfg.building_max_range)                       # σωματίδια × ακτίνες, NaN = χωρίς κτήριο
+    seen, in_map = ~np.isnan(measured), ~np.isnan(expected)
+    error = (expected - measured) / (BUILDING_SIGMA + BUILDING_SIGMA_REL * measured)   # NaN όπου λείπει κάποιο από τα δύο
+    log_p = np.where(seen & in_map, np.log((1 - BUILDING_OUTLIER) * np.exp(-0.5 * error ** 2) + BUILDING_OUTLIER), 0.0)
+    log_p[seen & ~in_map] = np.log(BUILDING_OUTLIER)
+    log_p[~seen & in_map] = np.log(BUILDING_MISS_PROB)
+    log_weights = np.sum(log_p, axis=1)
+    weights = np.exp(log_weights - np.max(log_weights))               # όπως στις λωρίδες: σε σχέση με το καλύτερο
+    return weights / np.sum(weights)
+
+
 def resample(particles, weights):
     # systematic, όχι multinomial (αλλαγή 6 Νοε 2026). Τα βάρη είναι σχεδόν ίσα (ESS ~ 998 από 1000), και τότε:
     #   multinomial: διαλέγει στην τύχη και κρατάει ~630 διαφορετικά particles, τα άλλα χάνονται κάθε δευτερόλεπτο,
@@ -262,7 +315,8 @@ def step_metrics(particles, est_x, est_y, true_x, true_y, true_yaw):
 
 
 
-pos_sigma = cfg.pos_sigma
+# Με buildings ανοιχτά η αρχή είναι φαρδύτερη (pos_sigma_buildings· εξήγηση στην αρχή του αρχείου).
+pos_sigma = cfg.pos_sigma_buildings if cfg.buildings else cfg.pos_sigma
 gps_sigma = cfg.gps_sigma
 velocity_sigma = VELOCITY_SIGMA if cfg.velocity_sigma is None else cfg.velocity_sigma
 turn_rate_sigma = TURN_RATE_SIGMA if cfg.turn_rate_sigma is None else cfg.turn_rate_sigma
@@ -357,6 +411,16 @@ heading_gate = cfg.heading_gate
 lane_measurements = 0      # πόσες εικόνες είδαν τουλάχιστον μία γραμμή (για την εκτύπωση στο τέλος)
 lane_images = 0            # πόσες εικόνες συνολικά
 
+# Η κάμερα κτηρίων του «κόσμου» (building_camera.py, 4 Δεκ 2026): για τώρα ψεύτικη, μετράει στην ΑΛΗΘΙΝΗ θέση.
+# Δικά της «ζάρια» ([seed, 6]). Ο χάρτης κτηρίων φορτώνεται μόνο με τον διακόπτη ανοιχτό.
+depth_camera = None
+building_seen = []         # ανά μέτρηση: τι μέρος των ακτίνων είδε κτήριο (για την εκτύπωση στο τέλος)
+if cfg.buildings:
+    from building_camera import FakeBuildingCamera
+    from building_map import camera_rays
+    depth_camera = FakeBuildingCamera(cfg.seed, cfg.building_range_noise, cfg.building_miss, cfg.building_max_range,
+                                      cfg.building_ray_step)
+
 view = None   # το παράθυρο του --show
 if cfg.show:
     from pf_view import open_view, update_view
@@ -366,9 +430,9 @@ stopped_gyro_sum = 0.0     # άθροισμα των μετρήσεων του �
 stopped_gyro_count = 0     # πόσες τέτοιες μετρήσεις
 
 # Χρόνος (--timing, 20 Νοε 2026): πόσο κρατάει κάθε κομμάτι του βήματος του φίλτρου. Μετράει μόνο το φίλτρο, όχι τον
-# «κόσμο» (θόρυβος GPS, πυξίδας) ούτε τη ζωγραφική του --show. Η μέτρηση της κάμερας λωρίδων μετριέται χωριστά: στην
-# πραγματικότητα τη βγάζει ο ανιχνευτής, όχι το φίλτρο.
-FILTER_PARTS = ["πρόβλεψη", "GPS", "πυξίδα", "λωρίδες", "δρόμος", "εκτίμηση"]
+# «κόσμο» (θόρυβος GPS, πυξίδας) ούτε τη ζωγραφική του --show. Οι μετρήσεις των καμερών (λωρίδες, κτήρια) μετριούνται
+# χωριστά: στην πραγματικότητα τις βγάζει ο ανιχνευτής, όχι το φίλτρο.
+FILTER_PARTS = ["πρόβλεψη", "GPS", "πυξίδα", "κτήρια", "λωρίδες", "δρόμος", "εκτίμηση"]
 step_parts = []            # ένα λεξικό ανά βήμα: κομμάτι → δευτερόλεπτα
 metrics_log = []           # ανά βήμα: χρόνος, λάθος, κατά μήκος, εγκάρσια, άπλωμα, μέσα στο 95%
 
@@ -433,6 +497,13 @@ for i in range(len(data)):
         weights = compass_update(particles, measured_yaw, compass_sigma)
         particles, weights = resample(particles, weights)
         t = lap(part, "πυξίδα", t)
+    if depth_camera is not None and i % BUILDING_EVERY == 0:
+        measured_ranges = depth_camera.measure(gt_x, gt_y, np.radians(gt_yaw))   # ψεύτικη: στην αληθινή θέση (κόσμος)
+        building_seen.append(np.mean(~np.isnan(measured_ranges)))
+        t = lap(part, "κτήρια (μέτρηση)", t)
+        weights = building_update(particles, measured_ranges)
+        particles, weights = resample(particles, weights)
+        t = lap(part, "κτήρια", t)
     if camera is not None and i % LANE_EVERY == 0:
         # Η ψεύτικη κάμερα μετράει στην αληθινή θέση (κόσμος)· ο ανιχνευτής χρησιμοποιεί μόνο το frame της εικόνας.
         frame = int(data["frame"][i]) if "frame" in data.dtype.names else i   # οι καταγραφές πριν τις 30 Οκτ δεν έχουν frame
@@ -541,6 +612,8 @@ print(f"βρήκε τη θέση (λάθος < {FOUND_ERROR:g} m για {FOUND_H
       + ("δεν τη βρήκε" if found is None else f"στα {m_time[found]:.0f} s από την αρχή της καταγραφής"))
 if camera is not None:
     print("κάμερα λωρίδων: χρησιμοποιήθηκε σε", round(100 * lane_measurements / lane_images), "% των εικόνων (1 τη στιγμή)")
+if depth_camera is not None:
+    print(f"κάμερα κτηρίων: οι ακτίνες είδαν κτήριο το {100 * np.mean(building_seen):.0f}% των φορών (1 μέτρηση τη στιγμή)")
 if cfg.wheel_scale_learn:
     print(f"τροχοί: λάθος κλίμακας του κόσμου {100 * wheel_scale:+.2f}%, το φίλτρο το βρήκε {100 * np.mean(particles[:, 3]):+.2f}% "
           f"(άπλωμα των σωματιδίων {100 * np.std(particles[:, 3]):.2f}%)")
@@ -548,7 +621,7 @@ if cfg.wheel_scale_learn:
 if cfg.timing:
     total = np.array([sum(v for k, v in p.items() if k in FILTER_PARTS) for p in step_parts]) * 1000   # ms ανά βήμα
     print(f"χρόνος του φίλτρου σε αυτόν τον υπολογιστή ({N} σωματίδια, {len(total)} βήματα των 0,05 s):")
-    for name in FILTER_PARTS + ["κάμερα (μέτρηση)"]:
+    for name in FILTER_PARTS + ["κάμερα (μέτρηση)", "κτήρια (μέτρηση)"]:
         ms = np.array([p[name] for p in step_parts if name in p]) * 1000
         if len(ms):
             print(f"  {name:<17} {ms.mean():7.3f} ms κάθε φορά, τρέχει στο {100 * len(ms) / len(total):3.0f}% των βημάτων")
