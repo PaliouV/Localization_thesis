@@ -1,0 +1,70 @@
+drive_2026-12-04_19-31-27: 1800 στιγμές. Ακτίνες όπου ο ανιχνευτής βλέπει κτήριο: 69874; από αυτές κενά του χάρτη (πάνω από 2 m από κάθε κτήριο του χάρτη): 7110 (10.2%), σε 25 μέρη των 25 m.
+   γύρω από (62, 162): 1062 ακτίνες· φωτογραφία: frame 66319, κάμερα right
+   γύρω από (62, 112): 979 ακτίνες· φωτογραφία: frame 46139, κάμερα right
+   γύρω από (88, 162): 949 ακτίνες· φωτογραφία: frame 62759, κάμερα right
+   γύρω από (112, 112): 755 ακτίνες· φωτογραφία: frame 66519, κάμερα right
+   γύρω από (112, -62): 653 ακτίνες· φωτογραφία: frame 60279, κάμερα right
+Αντικείμενα της πόλης: 66599. Διαφορετικά id που χτύπησε το LiDAR (κτήρια/τοίχοι): 1
+
+ΚΕΝΑ του χάρτη: 4000 σημεία· σε κανένα κουτί αντικειμένου: 0%
+   σημεία | κατηγορία | το LiDAR το χτύπησε; | όνομα (id)
+      641 | Buildings    | ΟΧΙ  | BP_Apartment04_v08_Opt_2_SM_0 (5366835688122530510)
+      566 | Buildings    | ΟΧΙ  | BP_Apartment04_v05_Opt_2_SM_0 (11143993327169651171)
+      493 | Buildings    | ΟΧΙ  | BP_Apartment04_v02_Opt_5_SM_0 (2806243861797609773)
+      427 | Buildings    | ΟΧΙ  | BP_Apartment04_v01_Opt_2_SM_0 (16178574579726348733)
+      335 | Buildings    | ΟΧΙ  | BP_Apartment04_v03_Opt2_5_SM_0 (2882184711299539970)
+      312 | Buildings    | ΟΧΙ  | BP_Apartment04_v03_Opt_2_SM_0 (18124178997968978097)
+      269 | Buildings    | ΟΧΙ  | BP_Apartment04_v01_Opt1_2_SM_0 (12380048140758735477)
+      237 | Buildings    | ΟΧΙ  | BP_Apartment04_v01_Opt2_5_SM_0 (4725897699527005396)
+      212 | Buildings    | ΟΧΙ  | ProceduralBuilding40_Inst_3_3 (1478125157264191243)
+      134 | Buildings    | ΟΧΙ  | ProceduralBuilding41_Inst_6_2 (3510723606928614347)
+       94 | Buildings    | ΟΧΙ  | ProceduralBuilding41_Inst_4_0 (13816863412964470656)
+       90 | Buildings    | ΟΧΙ  | ProceduralBuilding41_Inst_8_4 (1059245891952103245)
+       86 | Buildings    | ΟΧΙ  | ProceduralBuilding41_Inst_0_0 (18174137146961581907)
+       78 | Buildings    | ΟΧΙ  | ProceduralBuilding40_Inst_2_2 (2210496225892686435)
+       78 | Buildings    | ΟΧΙ  | ProceduralBuilding41_Inst_9_5 (11409460567659763205)
+       77 | Buildings    | ΟΧΙ  | ProceduralBuilding41_Inst_3_3 (11336063073820559996)
+       76 | Buildings    | ΟΧΙ  | ProceduralBuilding40_Inst_0_0 (6842245619611106775)
+       60 | Buildings    | ΟΧΙ  | ProceduralBuilding40_Inst_7_3 (12346037846890203873)
+       59 | Buildings    | ΟΧΙ  | BP_Apartment04_v06_Opt_2_SM_0 (6047699866080755094)
+       58 | Buildings    | ΟΧΙ  | ProceduralBuilding40_Inst_4_0 (12142965623969446487)
+       42 | Poles        | ΟΧΙ  | BP_Lamppost_tall33_44_SM_0 (803720295998902168)
+       42 | Poles        | ΟΧΙ  | BP_Lamppost_tall33_44_SM_1 (17689097051783436870)
+       42 | Poles        | ΟΧΙ  | BP_Lamppost_tall33_44_SM_2 (11452542360887537215)
+       41 | Poles        | ΟΧΙ  | BP_Lamppost_tall32_41_SM_0 (3169765249513093000)
+       41 | Poles        | ΟΧΙ  | BP_Lamppost_tall32_41_SM_1 (14306523010273327249)
+
+ΣΥΜΦΩΝΟΥΝ (για σύγκριση): 4000 σημεία· σε κανένα κουτί αντικειμένου: 0%
+   σημεία | κατηγορία | το LiDAR το χτύπησε; | όνομα (id)
+      393 | Buildings    | ΟΧΙ  | BP_Skyscraper_04_v01_Opt_2_SM_0 (9082409161867867737)
+      302 | Buildings    | ΟΧΙ  | BP_Skyscraper_01_v03_Opt1_2_SM_0 (8058785248489986226)
+      259 | Buildings    | ΟΧΙ  | BP_Block12_v01_Opt_5_SM_0 (1927101291174029490)
+      240 | Buildings    | ΟΧΙ  | BP_SkyscraperNY_02_4_SM_0 (2503373966721707191)
+      179 | Buildings    | ΟΧΙ  | BP_ParkingRamp_v01_Opt1_2_SM_0 (14950587442605530929)
+      148 | Buildings    | ΟΧΙ  | BP_Parking_v01_Opt_2_SM_0 (9434165756478904543)
+      119 | Buildings    | ΟΧΙ  | BP_Block12_v03_Opt5_SM_0 (662693067430747582)
+      108 | Buildings    | ΟΧΙ  | BP_Block14_v04_Opt_2_SM_0 (4955093465258060740)
+      102 | Buildings    | ΟΧΙ  | BP_Station_01_Opt1_2_SM_0 (11254187688709085152)
+       94 | Vegetation   | ΟΧΙ  | InstancedFoliageActor_0_Inst_12996_35 (7497215902276711854)
+       93 | Buildings    | ΟΧΙ  | BP_SkyscraperNY_02_Opt1_2_SM_0 (17271633664299157635)
+       88 | Buildings    | ΟΧΙ  | BP_SkyScraperNY_1_Opt_5_SM_0 (3847754487170410264)
+       74 | Vegetation   | ΟΧΙ  | InstancedFoliageActor_0_Inst_12992_31 (13441540862409745317)
+       65 | Buildings    | ΟΧΙ  | BP_Skyscraper_01_v01_Opt1_2_SM_0 (18317269932230711162)
+       57 | Buildings    | ΟΧΙ  | BP_Factory_v03_Opt_2_SM_0 (18431944778535339678)
+       57 | Buildings    | ΟΧΙ  | BP_Block13NY_v04_Opt_2_SM_0 (6995357288854537010)
+       53 | Buildings    | ΟΧΙ  | BP_Skyscraper_02_v01_Opt_Child_2_SM_0 (16680719960701198235)
+       53 | Buildings    | ΟΧΙ  | SM_Block13NY_v02_Merged_4_SM_0 (1261873854991541430)
+       53 | Buildings    | ΟΧΙ  | BP_Skyscraper_02_Base01_Opt_2_SM_0 (17970878515629210057)
+       51 | Buildings    | ΟΧΙ  | BP_StationRamp_Opt2_SM_0 (18327467498958185447)
+       51 | Buildings    | ΟΧΙ  | BP_Apartment03_Opt_2_SM_0 (12130142085453439463)
+       49 | Vegetation   | ΟΧΙ  | InstancedFoliageActor_0_Inst_12993_32 (9437317681019165949)
+       48 | Buildings    | ΟΧΙ  | SM_Museum_v2_2502_SM_0 (4828273577163426419)
+       48 | Buildings    | ΟΧΙ  | BP_StationRamp_Opt3_SM_0 (13160271486370436601)
+       44 | Buildings    | ΟΧΙ  | BP_StationRamp_Opt_2_SM_0 (7992794357180969793)
+
+Φωτογραφίες (κόκκινο: ακτίνα κενού, πράσινο: συμφωνούν):
+   1. μέρος γύρω από (62, 162), 1062 ακτίνες κενού → drive_2026-12-04_19-31-27_66319_right.jpg (αυτοκίνητο στο 63.5, 141.1)
+   2. μέρος γύρω από (62, 112), 979 ακτίνες κενού → drive_2026-12-04_19-31-27_46139_right.jpg (αυτοκίνητο στο 69.4, 130.2)
+   3. μέρος γύρω από (88, 162), 949 ακτίνες κενού → drive_2026-12-04_19-31-27_62759_right.jpg (αυτοκίνητο στο 81.1, 137.6)
+   4. μέρος γύρω από (112, 112), 755 ακτίνες κενού → drive_2026-12-04_19-31-27_66519_right.jpg (αυτοκίνητο στο 105.7, 110.3)
+   5. μέρος γύρω από (112, -62), 653 ακτίνες κενού → drive_2026-12-04_19-31-27_60279_right.jpg (αυτοκίνητο στο 98.7, -52.5)
