@@ -73,7 +73,9 @@ def main():
         lib = world.get_blueprint_library()
         route = [w.transform for w in world.get_map().generate_waypoints(a.step)]
         vehicle = None
-        for tf in route[:50]:
+        # Μπαίνει σε σημείο εκκίνησης του χάρτη (όπως το lidar_mapping.py): στα σημεία των λωρίδων το CARLA δεν το
+        # δέχεται (πάνω στην άσφαλτο = σύγκρουση με το έδαφος). Μετά μεταφέρεται, χωρίς φυσική.
+        for tf in world.get_map().get_spawn_points():
             vehicle = world.try_spawn_actor(lib.find("vehicle.bmw.grandtourer"), tf)
             if vehicle is not None:
                 break
