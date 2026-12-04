@@ -420,6 +420,9 @@ building_seen = []         # ανά μέτρηση: τι μέρος των ακ�
 if cfg.buildings:
     from building_camera import DetectorBuildingCamera, FakeBuildingCamera
     from building_map import camera_rays
+    if cfg.building_depth_map:            # χάρτης LiDAR + χάρτης κάμερας βάθους (κτήρια που λείπουν από το LiDAR)
+        import building_map
+        building_map.use_depth_map()
     if cfg.building_source == "fake":
         depth_camera = FakeBuildingCamera(cfg.seed, cfg.building_range_noise, cfg.building_miss, cfg.building_max_range,
                                           cfg.building_ray_step)

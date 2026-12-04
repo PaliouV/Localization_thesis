@@ -22,6 +22,7 @@ from scipy import ndimage
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAP_FILE = os.path.join(HERE, "town10", "town10_lidar_map_sweep.npz")
+DEPTH_MAP_FILE = os.path.join(HERE, "town10", "town10_depth_map.npz")   # συμπλήρωμα (use_depth_map)
 GEOMETRY_FILE = os.path.join(HERE, "drives", "camera_front_geometry.json")
 
 CELL = 0.25                  # m: κελί της κάτοψης
@@ -40,12 +41,16 @@ CAMERAS = {"front": (0.25 * _BOX_X, 0.0, 0.0),
 HALF_FOV = np.radians(45)    # κάθε κάμερα βλέπει ±45° (fov 90 στο BMW_spawn.py)
 
 
-def _build_grid():
-    """Η κάτοψη των κτηρίων και η απόσταση κάθε κελιού από το πιο κοντινό κτήριο (m)."""
-    data = np.load(MAP_FILE)
-    points, tag = data["points"], data["tag"]
-    keep = np.isin(tag, BUILDING_TAGS) & (points[:, 2] >= BAND[0]) & (points[:, 2] <= BAND[1])
-    xy = points[keep, :2].astype(float)
+def _build_grid(files=(MAP_FILE,)):
+    """Η κάτοψη των κτηρίων και η απόσταση κάθε κελιού από το πιο κοντινό κτήριο (m). files: ένας ή περισσότεροι
+    χάρτες σημείων (ίδια μορφή), που ενώνονται."""
+    xy = []
+    for f in files:
+        data = np.load(f)
+        points, tag = data["points"], data["tag"]
+        keep = np.isin(tag, BUILDING_TAGS) & (points[:, 2] >= BAND[0]) & (points[:, 2] <= BAND[1])
+        xy.append(points[keep, :2].astype(float))
+    xy = np.vstack(xy)
     x0, y0 = np.floor(xy.min(axis=0)) - 5.0
     nx, ny = (np.ceil((xy.max(axis=0) - (x0, y0)) / CELL) + 20 / CELL).astype(int)
     occupied = np.zeros((nx, ny), bool)
@@ -57,6 +62,17 @@ def _build_grid():
 X0, Y0, OCCUPIED, DISTANCE = _build_grid()
 NX, NY = OCCUPIED.shape
 _FLAT = DISTANCE.ravel()
+
+
+def use_depth_map():
+    """Συμπληρώνει τον χάρτη LiDAR με τον χάρτη της κάμερας βάθους (town10/depth_mapping.py, 4 Δεκ 2026): κτήρια που
+    το LiDAR δεν βλέπει (π.χ. οι πολυκατοικίες BP_Apartment04_*). Διακόπτης building_depth_map στο config.yaml."""
+    global X0, Y0, OCCUPIED, DISTANCE, NX, NY, _FLAT
+    if not os.path.exists(DEPTH_MAP_FILE):
+        raise SystemExit(f"Δεν υπάρχει το {DEPTH_MAP_FILE}: φτιάχνεται στο εργαστήριο με το town10/depth_mapping.py.")
+    X0, Y0, OCCUPIED, DISTANCE = _build_grid((MAP_FILE, DEPTH_MAP_FILE))
+    NX, NY = OCCUPIED.shape
+    _FLAT = DISTANCE.ravel()
 
 
 def bearings(step_deg):
