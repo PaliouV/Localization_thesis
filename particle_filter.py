@@ -415,11 +415,17 @@ lane_images = 0            # πόσες εικόνες συνολικά
 # Δικά της «ζάρια» ([seed, 6]). Ο χάρτης κτηρίων φορτώνεται μόνο με τον διακόπτη ανοιχτό.
 depth_camera = None
 building_seen = []         # ανά μέτρηση: τι μέρος των ακτίνων είδε κτήριο (για την εκτύπωση στο τέλος)
+# Με --building-source detector: οι μετρήσεις του πραγματικού ανιχνευτή (drives/<καταγραφή>_buildings.csv), μόνο στις
+# στιγμές που έχουν εικόνα βάθους (1 τη στιγμή), με το ίδιο λάθος απόστασης.
 if cfg.buildings:
-    from building_camera import FakeBuildingCamera
+    from building_camera import DetectorBuildingCamera, FakeBuildingCamera
     from building_map import camera_rays
-    depth_camera = FakeBuildingCamera(cfg.seed, cfg.building_range_noise, cfg.building_miss, cfg.building_max_range,
-                                      cfg.building_ray_step)
+    if cfg.building_source == "fake":
+        depth_camera = FakeBuildingCamera(cfg.seed, cfg.building_range_noise, cfg.building_miss, cfg.building_max_range,
+                                          cfg.building_ray_step)
+    else:
+        depth_camera = DetectorBuildingCamera(csv_path, cfg.seed, cfg.building_range_noise, cfg.building_max_range,
+                                              cfg.building_ray_step)
 
 view = None   # το παράθυρο του --show
 if cfg.show:
@@ -497,8 +503,13 @@ for i in range(len(data)):
         weights = compass_update(particles, measured_yaw, compass_sigma)
         particles, weights = resample(particles, weights)
         t = lap(part, "πυξίδα", t)
-    if depth_camera is not None and i % BUILDING_EVERY == 0:
-        measured_ranges = depth_camera.measure(gt_x, gt_y, np.radians(gt_yaw))   # ψεύτικη: στην αληθινή θέση (κόσμος)
+    # Ψεύτικη: κάθε BUILDING_EVERY βήματα, στην αληθινή θέση (κόσμος). Ανιχνευτής: όποτε το frame έχει εικόνα βάθους.
+    measured_ranges = None
+    if depth_camera is not None and cfg.building_source == "fake" and i % BUILDING_EVERY == 0:
+        measured_ranges = depth_camera.measure(gt_x, gt_y, np.radians(gt_yaw))
+    elif depth_camera is not None and cfg.building_source == "detector":
+        measured_ranges = depth_camera.measure(gt_x, gt_y, np.radians(gt_yaw), frame=int(data["frame"][i]))
+    if measured_ranges is not None:
         building_seen.append(np.mean(~np.isnan(measured_ranges)))
         t = lap(part, "κτήρια (μέτρηση)", t)
         weights = building_update(particles, measured_ranges)

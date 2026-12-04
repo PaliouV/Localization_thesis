@@ -36,3 +36,41 @@ class FakeBuildingCamera:
         measured = true + noise * self.range_noise * np.nan_to_num(true)
         measured[lost | (measured > self.max_range)] = np.nan
         return np.maximum(measured, 0.0)
+
+
+class DetectorBuildingCamera:
+    """Η κάμερα κτηρίων από τον ΠΡΑΓΜΑΤΙΚΟ ανιχνευτή (building_detector.py, στο εργαστήριο, από τις εικόνες βάθους +
+    semantic), 4 Δεκ 2026. Διαβάζει το drives/<καταγραφή>_buildings.csv: για κάθε στιγμή με εικόνα βάθους (frame), μία
+    απόσταση ανά ακτίνα, με την ίδια σειρά ακτίνων με το building_map.camera_rays (ελεγμένο με building_detector_check.py).
+    Πάνω από max_range → «τίποτα», όπως στον χάρτη.
+    Το βάθος του CARLA δεν έχει θόρυβο, οπότε εδώ, όπως και στην κάμερα λωρίδων από τον ανιχνευτή, προστίθεται το ΙΔΙΟ
+    λάθος απόστασης με την ψεύτικη κάμερα (range_noise × απόσταση, ⚠️ προσωρινό, χωρίς πηγή). Χαμένες ακτίνες ΔΕΝ
+    προστίθενται: τις έχει ήδη ο ανιχνευτής (κτήρια κρυμμένα πίσω από δέντρα, κολόνες κ.λπ.)."""
+
+    def __init__(self, drive_csv_path, seed, range_noise, max_range, ray_step):
+        from building_map import CAMERAS, bearings
+        path = drive_csv_path[:-len(".csv")] + "_buildings.csv"
+        with open(path) as f:
+            header = f.readline().strip().split(",")
+        n = len(CAMERAS) * len(bearings(ray_step))
+        expected = [f"{cam}_{k:02d}" for cam in CAMERAS for k in range(len(bearings(ray_step)))]
+        if header[1:1 + n] != expected:
+            raise SystemExit(f"Οι ακτίνες του {path} δεν είναι αυτές του χάρτη με building_ray_step {ray_step}.")
+        data = np.genfromtxt(path, delimiter=",", skip_header=1)
+        ranges = data[:, 1:1 + n]
+        ranges[ranges > max_range] = np.nan
+        self.by_frame = {int(f): r for f, r in zip(data[:, 0], ranges)}
+        self.rng = np.random.default_rng([seed, 6])           # ίδια «ζάρια» με την ψεύτικη
+        self.range_noise = range_noise
+        self.max_range = max_range
+
+    def measure(self, x, y, yaw, frame=None):
+        """Η μέτρηση της στιγμής frame, ή None αν εκείνη τη στιγμή δεν σώθηκε εικόνα βάθους (σώζεται 1 τη στιγμή).
+        x, y, yaw ΔΕΝ χρησιμοποιούνται (είναι εδώ για να μοιάζει με την ψεύτικη)."""
+        true = self.by_frame.get(frame)
+        if true is None:
+            return None
+        noise = self.rng.normal(0, 1, len(true))
+        measured = true + noise * self.range_noise * np.nan_to_num(true)
+        measured[measured > self.max_range] = np.nan
+        return np.maximum(measured, 0.0)
