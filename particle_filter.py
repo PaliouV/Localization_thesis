@@ -265,7 +265,10 @@ def building_update(particles, measured):
     log_p = np.where(seen & in_map, np.log((1 - BUILDING_OUTLIER) * np.exp(-0.5 * error ** 2) + BUILDING_OUTLIER), 0.0)
     log_p[seen & ~in_map] = np.log(BUILDING_OUTLIER)
     log_p[~seen & in_map] = np.log(BUILDING_MISS_PROB)
-    log_weights = np.sum(log_p, axis=1)
+    # building_temper (α, 6 Δεκ 2026): οι 72 ακτίνες ΔΕΝ είναι ανεξάρτητες (διπλανές βλέπουν τον ίδιο τοίχο, με το ίδιο
+    # λάθος), οπότε το άθροισμα τις μετράει «πολλές φορές» και το φίλτρο γίνεται υπερβολικά σίγουρο. Thrun, Burgard, Fox
+    # 2005, Probabilistic Robotics, §6.3.4 (σ. 138): p(z|x,m)^α με α < 1. α = 1: όπως πριν.
+    log_weights = cfg.building_temper * np.sum(log_p, axis=1)
     weights = np.exp(log_weights - np.max(log_weights))               # όπως στις λωρίδες: σε σχέση με το καλύτερο
     return weights / np.sum(weights)
 

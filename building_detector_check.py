@@ -76,6 +76,9 @@ def capped_mean(a, b):
 def check(drive_csv, buildings_csv):
     """Όλος ο έλεγχος· τυπώνει, και επιστρέφει τα αποτελέσματα (για τις δοκιμές)."""
     cfg = flat(read_file())
+    if cfg.get("building_depth_map"):     # ίδιος χάρτης με το φίλτρο (LiDAR + κάμερα βάθους)
+        import building_map
+        building_map.use_depth_map()
     step, max_range = cfg["building_ray_step"], cfg["building_max_range"]
     n = len(bearings(step))
     out = {}
