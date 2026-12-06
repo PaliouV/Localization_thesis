@@ -51,8 +51,13 @@ filter:
   # σημεία → σύννεφο με σ ~16–24 m. Με κτήρια και αρχή 5 m, μια μακρινή πρώτη μέτρηση έκανε το φίλτρο σίγουρο σε λάθος
   # θέση. F9P 3, όσο το pos_sigma. Χωρίς κτήρια μένει το pos_sigma (εκεί η φαρδιά αρχή ήταν χειρότερη).
   # Εξήγηση και δοκιμές: particle_filter.py.
-  f9p: {pos_sigma: 3, pos_sigma_buildings: 3, gps_sigma: 12, heading_gate: 0.94, lane_jitter: 0.1, wheel_scale_learn: true}
-  m8t: {pos_sigma: 5, pos_sigma_buildings: 20, gps_sigma: 200, heading_gate: 0.985, lane_jitter: 0.5, wheel_scale_learn: false}
+  # building_temper (α, 6 Δεκ 2026): «χαλάρωση» της μέτρησης κτηρίων, p^α (Thrun, Burgard, Fox 2005, §6.3.4, σ. 138):
+  # οι 72 ακτίνες δεν είναι ανεξάρτητες (διπλανές βλέπουν τον ίδιο τοίχο) και με α = 1 το φίλτρο ήταν υπερβολικά
+  # σίγουρο. Δοκιμή με τον αληθινό ανιχνευτή, 3 καταγραφές × 5 seeds: αλήθεια μέσα στο 95% του απλώματος F9P
+  # α 1 → 84%, 0,5 → 91%, 0,25 → 94% (λάθος 0,22 → 0,24 m)· M8T α 1 → 92%, 0,5 → 95%, 0,25 → 98%. Απόφαση χρήστη:
+  # F9P 0,25, M8T 0,5. ⚠️ διαλεγμένο σε αυτές τις 3 καταγραφές· έλεγχος στις επόμενες.
+  f9p: {pos_sigma: 3, pos_sigma_buildings: 3, gps_sigma: 12, heading_gate: 0.94, lane_jitter: 0.1, wheel_scale_learn: true, building_temper: 0.25}
+  m8t: {pos_sigma: 5, pos_sigma_buildings: 20, gps_sigma: 200, heading_gate: 0.985, lane_jitter: 0.5, wheel_scale_learn: false, building_temper: 0.5}
   safety: 2                  # σ ταχύτητας και στροφής του φίλτρου = θόρυβος των αισθητήρων (sensors) × safety
   velocity_sigma: null       # m/s· κενό = safety × speed_noise
   turn_rate_sigma: null      # rad/s· κενό = safety × θόρυβος γυροσκοπίου
@@ -74,7 +79,6 @@ filter:
   building_outlier: 0.1      # πιθανότητα μια ακτίνα να είναι εντελώς λάθος (π.χ. βλέπει άλλο κτήριο)
   building_miss_prob: 0.3    # πιθανότητα να μη φανεί ένα κτήριο που υπάρχει στον χάρτη (κρυμμένο πίσω από κάτι)
   building_every: 20         # βήματα: 1 φορά το δευτερόλεπτο (20 × 0,05 s)
-  building_temper: 1.0       # α: «χαλάρωση» της μέτρησης κτηρίων (Thrun 2005 §6.3.4), 1 = καμία (6 Δεκ 2026)
 
 # ── Ο «κόσμος»: θόρυβος που προσθέτουμε στους αισθητήρες ─────────────────────
 # Το φίλτρο ξέρει μόνο τα νούμερα του datasheet (τα ίδια αυτά), όχι το τι έβγαλαν τα ζάρια.
