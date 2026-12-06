@@ -204,6 +204,7 @@ def save_images():
                 cv2.imwrite(os.path.join(folder, f"{image.frame}.png"), depth_to_cm(pixels))
 
 start_time = None                                         # χρόνος προσομοίωσης στην αρχή (για το --minutes)
+last_location = (float("nan"),) * 3                     # για το μήνυμα αν χαθεί το αυτοκίνητο
 try:
     while True:
         frame = world.tick()
@@ -214,7 +215,15 @@ try:
         if args.minutes is not None and sim_time - start_time >= args.minutes * 60:
             print(f"\nΤέλος: {args.minutes} λεπτά προσομοίωσης.")
             break                                         # το finally κάνει το καθάρισμα, όπως με το Ctrl+C
+        if not vehicle.is_alive:
+            # 6 Δεκ 2026: με --traffic 50 το CARLA κατέστρεψε μία φορά το δικό μας αυτοκίνητο στη μέση της καταγραφής
+            # (αιτία άγνωστη). Τότε η καταγραφή τελειώνει κανονικά με ό,τι γράφτηκε ως εκεί, για να συνεχίσουν οι επόμενες.
+            print(f"\nΠΡΟΣΟΧΗ: το αυτοκίνητό μας καταστράφηκε από το CARLA στα {sim_time - start_time:.0f} s προσομοίωσης· "
+                  f"τελευταία θέση x={last_location[0]:.1f}, y={last_location[1]:.1f}, z={last_location[2]:.1f}. "
+                  f"Η καταγραφή σταματά εδώ.", flush=True)
+            break
         t = vehicle.get_transform()
+        last_location = (t.location.x, t.location.y, t.location.z)
         v = vehicle.get_velocity()
         speed = math.sqrt(v.x**2 + v.y**2 + v.z**2)
 
@@ -238,8 +247,8 @@ finally:
     world.apply_settings(original_settings)   # το CARLA γυρίζει όπως ήταν (asynchronous)
     tm.set_synchronous_mode(False)            # και το autopilot
     csv_file.close()
-    gnss_sensor.destroy()
-    imu_sensor.destroy()
-    vehicle.destroy()
-    if traffic_ids:
+    if traffic_ids:                           # πρώτα τα άλλα οχήματα, για να μη μείνουν στον κόσμο αν κάτι πάει στραβά
         client.apply_batch([carla.command.DestroyActor(a) for a in traffic_ids])
+    for actor in (gnss_sensor, imu_sensor, vehicle):
+        if actor.is_alive:                    # το αυτοκίνητο μπορεί να το έχει ήδη καταστρέψει το CARLA
+            actor.destroy()
