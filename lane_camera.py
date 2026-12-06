@@ -35,6 +35,7 @@ DEFAULTS = {name[len("camera_"):]: value for name, value in read_file()["camera"
 # Ο ανιχνευτής δεν γράφει (ακόμα) αν η γραμμή είναι συνεχής ή διακεκομμένη. Το βγάζουμε από το πόσα σημεία της είδε
 # (ένα ανά σειρά εικόνας, το πολύ ~293): πολλά = συνεχής, λίγα = διακεκομμένη, ενδιάμεσα = «δεν ξέρω».
 SOLID_MIN_POINTS, BROKEN_MAX_POINTS = 230, 180
+LANE_WIDTH = 3.5   # m: τυπικό πλάτος λωρίδας (για τη «λάθος γραμμή»)
 
 
 class FakeLaneCamera:
@@ -134,6 +135,8 @@ class DetectorLaneCamera:
         self.offset_left = self.rng.uniform(-offset_max, offset_max)
         self.offset_right = self.rng.uniform(-offset_max, offset_max)
         self.rng_extra = np.random.default_rng(None if seed is None else [seed, 5])   # για το λάθος της γωνίας
+        # Λάθη αναγνώρισης (6 Δεκ 2026): δικά τους «ζάρια» ([seed, 7]), ώστε με 0 να μένουν ίδια όλα τα άλλα.
+        self.rng_seg = np.random.default_rng(None if seed is None else [seed, 7])
 
     @staticmethod
     def _line_type(kind, points):
@@ -157,6 +160,12 @@ class DetectorLaneCamera:
         if found is None:
             return None, None, None
         left_type, right_type, left_angle, right_angle = found
+        # Λάθος είδους γραμμής (camera_type_flip, 6 Δεκ 2026): συνεχής ↔ διακεκομμένη. Πηγές: ELAS (Berriel et al.,
+        # arXiv 1806.05984, σ. 10–11: 93,1% σωστά) και LVLane (arXiv 2307.06853, Table II) → ~7% λάθος.
+        flip = self.rng_seg.random(2) < self.s.get("type_flip", 0.0)
+        swap = {LINE_SOLID: LINE_BROKEN, LINE_BROKEN: LINE_SOLID}
+        left_type = swap.get(left_type, left_type) if flip[0] else left_type
+        right_type = swap.get(right_type, right_type) if flip[1] else right_type
         angles = [a + n for a, n in ((left_angle, noise[0]), (right_angle, noise[1])) if a is not None]
         return left_type, right_type, (float(np.mean(angles)) if angles else None)
 
@@ -175,6 +184,15 @@ class DetectorLaneCamera:
         left, right = found
         measured_left = None if (left is None or lost_left) else left + self.offset_left + noise_left
         measured_right = None if (right is None or lost_right) else right + self.offset_right + noise_right
+        # Λάθη αναγνώρισης (6 Δεκ 2026): χαμένη γραμμή (camera_seg_miss) και λάθος γραμμή (camera_false_line: ο
+        # ανιχνευτής πιάνει την επόμενη γραμμή προς τα έξω, μία λωρίδα πιο μακριά, 3,5 m). Πηγές: CLRNet / LaneATT
+        # (TuSimple FN ~2–3%, FP ~2–4%) έως CULane (recall ~75%, precision ~87%). Τραβιούνται πάντα 4 αριθμοί.
+        u = self.rng_seg.random(4)
+        miss, false = self.s.get("seg_miss", 0.0), self.s.get("false_line", 0.0)
+        if measured_left is not None:
+            measured_left = None if u[0] < miss else measured_left + (LANE_WIDTH if u[2] < false else 0.0)
+        if measured_right is not None:
+            measured_right = None if u[1] < miss else measured_right + (LANE_WIDTH if u[3] < false else 0.0)
         return measured_left, measured_right
 
 

@@ -431,7 +431,7 @@ if cfg.buildings:
                                           cfg.building_ray_step)
     else:
         depth_camera = DetectorBuildingCamera(csv_path, cfg.seed, cfg.building_range_noise, cfg.building_max_range,
-                                              cfg.building_ray_step)
+                                              cfg.building_ray_step, cfg.building_seg_miss, cfg.building_seg_false)
 
 view = None   # το παράθυρο του --show
 if cfg.show:

@@ -48,7 +48,7 @@ class DetectorBuildingCamera:
     λάθος απόστασης με την ψεύτικη κάμερα (range_noise × απόσταση· πηγή στο config.yaml). Χαμένες ακτίνες ΔΕΝ
     προστίθενται: τις έχει ήδη ο ανιχνευτής (κτήρια κρυμμένα πίσω από δέντρα, κολόνες κ.λπ.)."""
 
-    def __init__(self, drive_csv_path, seed, range_noise, max_range, ray_step):
+    def __init__(self, drive_csv_path, seed, range_noise, max_range, ray_step, seg_miss=0.0, seg_false=0.0):
         from building_map import CAMERAS, bearings
         path = drive_csv_path[:-len(".csv")] + "_buildings.csv"
         with open(path) as f:
@@ -64,6 +64,8 @@ class DetectorBuildingCamera:
         self.rng = np.random.default_rng([seed, 6])           # ίδια «ζάρια» με την ψεύτικη
         self.range_noise = range_noise
         self.max_range = max_range
+        self.rng_seg = np.random.default_rng([seed, 8])       # λάθη αναγνώρισης: δικά τους «ζάρια»
+        self.seg_miss, self.seg_false = seg_miss, seg_false
 
     def measure(self, x, y, yaw, frame=None):
         """Η μέτρηση της στιγμής frame, ή None αν εκείνη τη στιγμή δεν σώθηκε εικόνα βάθους (σώζεται 1 τη στιγμή).
@@ -73,5 +75,17 @@ class DetectorBuildingCamera:
             return None
         noise = self.rng.normal(0, 1, len(true))
         measured = true + noise * self.range_noise * np.nan_to_num(true)
+        # Λάθη αναγνώρισης (6 Δεκ 2026): το νευρωνικό που ξεχωρίζει τα κτήρια κάνει λάθη, η semantic του CARLA όχι.
+        #   seg_miss: η ακτίνα χάνει το κτήριο → «τίποτα»·
+        #   seg_false: η ακτίνα βλέπει «κτήριο» που δεν είναι (τοίχος, φράχτης, δέντρο, όχημα): πιο κοντά από το
+        #   αληθινό, σε τυχαία απόσταση από 2 m ως το αληθινό κτήριο (ή ως max_range αν δεν υπάρχει).
+        # Πηγή του μεγέθους: building IoU 92,7 (DeepLabv3+, Cityscapes val, GSCNN arXiv 1907.05740 Table 1) → FP + FN
+        # ≈ 1/0,927 − 1 ≈ 8% των σωστών· ⚠️ το μοίρασμα μισό-μισό είναι παραδοχή. Πιο αδύναμο μοντέλο: IoU 70,85
+        # (DeepLabV3, CARLA2Real arXiv 2410.18238 Table 5) → ~41%, ~20% το καθένα.
+        u = self.rng_seg.random((3, len(true)))             # τραβιούνται πάντα
+        far = np.where(np.isfinite(measured), measured, self.max_range)
+        false = u[1] < self.seg_false
+        measured = np.where(false, 2.0 + u[2] * np.maximum(far - 2.0, 0.0), measured)
+        measured[(u[0] < self.seg_miss) & ~false] = np.nan
         measured[measured > self.max_range] = np.nan
         return np.maximum(measured, 0.0)
