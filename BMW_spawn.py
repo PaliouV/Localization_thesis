@@ -14,6 +14,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--cameras", action="store_true", help="CAMERAS MALAKA")
 parser.add_argument("--minutes", type=float, default=None,
                     help="σταματάει μόνο του μετά από τόσα λεπτά προσομοίωσης (χωρίς αυτό: μέχρι το Ctrl+C)")
+parser.add_argument("--traffic", type=int, default=0,
+                    help="τόσα άλλα οχήματα με autopilot στην πόλη (6 Δεκ 2026· 0 = κανένα, όπως πριν)")
 args = parser.parse_args()
 if args.cameras:
     print("BROKOLOKO EVALES KAMERA")
@@ -51,6 +53,28 @@ tm.vehicle_percentage_speed_difference(vehicle, 30)   # 10% πιο αργά απ
 tm.distance_to_leading_vehicle(vehicle, 5.0)           # μεγαλύτερη απόσταση ασφαλείας
 tm.ignore_lights_percentage(vehicle, 0)                  # σταματάει στα φανάρια (στάσεις για το GPS «σταματημένο»)
 tm.ignore_signs_percentage(vehicle, 0)                   # υπακούει στις πινακίδες
+
+# Άλλα οχήματα (6 Δεκ 2026, --traffic N): για να κρύβουν κτήρια και γραμμές όπως σε αληθινό δρόμο. Μπαίνουν σε τυχαία
+# σημεία εκκίνησης (όχι εκεί που μπήκε το δικό μας) και τα οδηγεί το ίδιο Traffic Manager. Μόνο τετράτροχα
+# (αυτοκίνητα, βαν, φορτηγά, λεωφορεία), όπως το generate_traffic.py του CARLA.
+traffic_ids = []
+if args.traffic > 0:
+    kinds = [bp for bp in blueprint_library.filter("vehicle.*")
+             if bp.has_attribute("number_of_wheels") and int(bp.get_attribute("number_of_wheels")) == 4]
+    free = [sp for sp in spawn_points if sp.location.distance(random_spawn.location) > 10.0]
+    random.shuffle(free)
+    batch = []
+    for sp in free[:args.traffic]:
+        bp = random.choice(kinds)
+        if bp.has_attribute("color"):
+            bp.set_attribute("color", random.choice(bp.get_attribute("color").recommended_values))
+        bp.set_attribute("role_name", "traffic")
+        batch.append(carla.command.SpawnActor(bp, sp).then(
+            carla.command.SetAutopilot(carla.command.FutureActor, True, tm.get_port())))
+    for result in client.apply_batch_sync(batch, True):
+        if not result.error:
+            traffic_ids.append(result.actor_id)
+    print(f"Άλλα οχήματα: {len(traffic_ids)} (ζητήθηκαν {args.traffic})")
 
 
 state = {"gps": "...", "imu": "..."}
@@ -217,3 +241,5 @@ finally:
     gnss_sensor.destroy()
     imu_sensor.destroy()
     vehicle.destroy()
+    if traffic_ids:
+        client.apply_batch([carla.command.DestroyActor(a) for a in traffic_ids])
