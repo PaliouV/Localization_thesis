@@ -268,9 +268,14 @@ def building_update(particles, measured):
     # building_temper (α, 6 Δεκ 2026): οι 72 ακτίνες ΔΕΝ είναι ανεξάρτητες (διπλανές βλέπουν τον ίδιο τοίχο, με το ίδιο
     # λάθος), οπότε το άθροισμα τις μετράει «πολλές φορές» και το φίλτρο γίνεται υπερβολικά σίγουρο. Thrun, Burgard, Fox
     # 2005, Probabilistic Robotics, §6.3.4 (σ. 138): p(z|x,m)^α με α < 1. α = 1: όπως πριν.
-    log_weights = cfg.building_temper * np.sum(log_p, axis=1)
+    raw = np.sum(log_p, axis=1)
+    log_weights = cfg.building_temper * raw
     weights = np.exp(log_weights - np.max(log_weights))               # όπως στις λωρίδες: σε σχέση με το καλύτερο
-    return weights / np.sum(weights)
+    # Για την ανάκαμψη (recover): πόσο καλά εξηγεί το σύννεφο τη μέτρηση, ως μέση πιθανότητα ΑΝΑ ακτίνα (γεωμετρικός
+    # μέσος), ώστε να μη χάνεται στο 0 με 72 ακτίνες. log της μέσης πιθανότητας των σωματιδίων / πλήθος ακτίνων.
+    top = np.max(raw)
+    fit = np.exp((top + np.log(np.mean(np.exp(raw - top)))) / raw_rays) if (raw_rays := log_p.shape[1]) else 1.0
+    return weights / np.sum(weights), fit
 
 
 def resample(particles, weights):
@@ -456,6 +461,10 @@ def lap(part, name, t):
     return now
 
 
+used_in_stop = set()      # ποιοι αισθητήρες χρησιμοποιήθηκαν ήδη στην τωρινή στάση (stop_skip_*)
+w_slow = w_fast = None    # ανάκαμψη (recover): οι δύο μέσοι όροι του ταιριάσματος των κτηρίων
+recent_fix = recent_yaw = None
+recovered = 0             # πόσα σωματίδια ξαναρίχτηκαν συνολικά
 for i in range(len(data)):
     velocity = data["vel"][i]
     gt_x = data["gt_x"][i]
@@ -500,12 +509,28 @@ for i in range(len(data)):
     particles = predict(particles, measured_velocity, duration, velocity_sigma, corrected_turn_rate, turn_rate_sigma,
                         wheel_step_sigma)
     t = lap(part, "πρόβλεψη", t)
+    # Στάσεις (6 Δεκ 2026, διακόπτες stop_skip_cameras / stop_skip_gps): όταν το αυτοκίνητο στέκεται, κάθε αισθητήρας
+    # χρησιμοποιείται ΜΙΑ φορά ανά στάση. Η ίδια εικόνα / το ίδιο αργό λάθος του GPS ξανά και ξανά δεν είναι νέα
+    # πληροφορία· αλλιώς το φίλτρο, μετά από ένα λεπτό στάση, είναι σίγουρο σαν να είχε 60 ανεξάρτητες μετρήσεις.
+    stopped = measured_velocity == 0
+    if not stopped:
+        used_in_stop = set()
+    skip_cameras = cfg.stop_skip_cameras and stopped
+    skip_gps = cfg.stop_skip_gps and stopped
     if fix is not None:
         gps_fixes.append((fix[0], fix[1], gt_x, gt_y))
+        recent_fix = fix
+    if measured_yaw is not None:
+        recent_yaw = measured_yaw
+    if fix is not None and not (skip_gps and "gps" in used_in_stop):
+        if skip_gps:
+            used_in_stop.add("gps")
         weights = update(particles, fix[0], fix[1], gps_sigma)
         particles, weights = resample(particles, weights)
         t = lap(part, "GPS", t)
-    if measured_yaw is not None:
+    if measured_yaw is not None and not (skip_gps and "compass" in used_in_stop):
+        if skip_gps:
+            used_in_stop.add("compass")
         weights = compass_update(particles, measured_yaw, compass_sigma)
         particles, weights = resample(particles, weights)
         t = lap(part, "πυξίδα", t)
@@ -515,11 +540,29 @@ for i in range(len(data)):
         measured_ranges = depth_camera.measure(gt_x, gt_y, np.radians(gt_yaw))
     elif depth_camera is not None and cfg.building_source == "detector":
         measured_ranges = depth_camera.measure(gt_x, gt_y, np.radians(gt_yaw), frame=int(data["frame"][i]))
-    if measured_ranges is not None:
+    if measured_ranges is not None and not (skip_cameras and "buildings" in used_in_stop):
+        if skip_cameras:
+            used_in_stop.add("buildings")
         building_seen.append(np.mean(~np.isnan(measured_ranges)))
         t = lap(part, "κτήρια (μέτρηση)", t)
-        weights = building_update(particles, measured_ranges)
+        weights, fit = building_update(particles, measured_ranges)
         particles, weights = resample(particles, weights)
+        if cfg.recover:
+            # Ανάκαμψη (6 Δεκ 2026, augmented MCL: Thrun, Burgard, Fox 2005, §8.3.5, Table 8.3). Δύο μέσοι όροι του πόσο
+            # καλά ταιριάζει η μέτρηση των κτηρίων: αργός (w_slow) και γρήγορος (w_fast). Αν ο γρήγορος πέσει κάτω από
+            # τον αργό, το σύννεφο μάλλον είναι σε λάθος μέρος, και ένα μέρος του (1 − w_fast / w_slow) ξαναρίχνεται
+            # φαρδιά γύρω από το τελευταίο GPS (recover_spread m), με κατεύθυνση από την πυξίδα.
+            w_slow = fit if w_slow is None else w_slow + cfg.recover_slow * (fit - w_slow)
+            w_fast = fit if w_fast is None else w_fast + cfg.recover_fast * (fit - w_fast)
+            ratio = w_fast / w_slow          # recover_ratio: ξαναρίχνει μόνο όταν πέσει κάτω από αυτό (1 = όπως ο Thrun)
+            n_new = int(N * (1.0 - ratio)) if ratio < cfg.recover_ratio else 0
+            if n_new > 0 and recent_fix is not None:
+                pick = np.random.choice(N, n_new, replace=False)
+                particles[pick, 0] = np.random.normal(recent_fix[0], cfg.recover_spread, n_new)
+                particles[pick, 1] = np.random.normal(recent_fix[1], cfg.recover_spread, n_new)
+                if recent_yaw is not None:
+                    particles[pick, 2] = np.random.normal(recent_yaw, compass_sigma, n_new)
+                recovered += n_new
         t = lap(part, "κτήρια", t)
     if camera is not None and i % LANE_EVERY == 0:
         # Η ψεύτικη κάμερα μετράει στην αληθινή θέση (κόσμος)· ο ανιχνευτής χρησιμοποιεί μόνο το frame της εικόνας.
@@ -534,7 +577,10 @@ for i in range(len(data)):
         t = lap(part, "κάμερα (μέτρηση)", t)
         # Έχει βρει το φίλτρο την κατεύθυνσή του; (πόσο «μαζεμένες» είναι οι κατευθύνσεις των particles)
         heading_known = np.hypot(np.mean(np.cos(particles[:, 2])), np.mean(np.sin(particles[:, 2]))) >= heading_gate
-        if (measured_left is not None or measured_right is not None) and heading_known:
+        if (measured_left is not None or measured_right is not None) and heading_known \
+                and not (skip_cameras and "lanes" in used_in_stop):
+            if skip_cameras:
+                used_in_stop.add("lanes")
             lane_measurements += 1
             weights = lane_update(particles, measured_left, measured_right, lane_sigma, left_type, right_type, lane_angle)
             particles, weights = resample(particles, weights)
@@ -631,6 +677,8 @@ if camera is not None:
     print("κάμερα λωρίδων: χρησιμοποιήθηκε σε", round(100 * lane_measurements / lane_images), "% των εικόνων (1 τη στιγμή)")
 if depth_camera is not None:
     print(f"κάμερα κτηρίων: οι ακτίνες είδαν κτήριο το {100 * np.mean(building_seen):.0f}% των φορών (1 μέτρηση τη στιγμή)")
+if cfg.recover:
+    print(f"ανάκαμψη: ξαναρίχτηκαν {recovered} σωματίδια συνολικά")
 if cfg.wheel_scale_learn:
     print(f"τροχοί: λάθος κλίμακας του κόσμου {100 * wheel_scale:+.2f}%, το φίλτρο το βρήκε {100 * np.mean(particles[:, 3]):+.2f}% "
           f"(άπλωμα των σωματιδίων {100 * np.std(particles[:, 3]):.2f}%)")
