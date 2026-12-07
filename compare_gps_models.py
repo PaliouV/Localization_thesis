@@ -3,8 +3,9 @@
 Δέκτης: F9P (προεπιλογή) ή M8T με --receiver m8t (3 Δεκ 2026).
 
 Θόρυβος GPS:  v2 (παλιό, ζώνες με το χέρι) · profile normal · profile harder («ένα σκαλοπάτι πάνω»)
-Φίλτρο:       «μόνο GPS» (χωρίς λωρίδες, χωρίς πυξίδα) · «πλήρες» (λωρίδες από τον ανιχνευτή + πυξίδα)
-Καταγραφές:   όσες έχουν αρχείο ανιχνευτή (drives/*_lanes.csv), 9 καταγραφές
+Φίλτρο:       «μόνο GPS» (χωρίς λωρίδες, χωρίς πυξίδα) · «πλήρες» (λωρίδες από τον ανιχνευτή + πυξίδα) ·
+              «πλήρες + κτήρια» (full_b, 6 Δεκ 2026: + κτήρια από τον αληθινό ανιχνευτή, μόνο στις καταγραφές με βάθος)
+Καταγραφές:   όσες έχουν αρχείο ανιχνευτή λωρίδων (drives/*_lanes.csv): 18 στις 6 Δεκ 2026, οι 9 με βάθος
 Seeds:        0–19
 
 Κάθε τρέξιμο ~6 s· 3 × 2 × 9 × 20 = 1080 τρεξίματα, 8 μαζί → ~15 λεπτά στο Mac.
@@ -38,7 +39,11 @@ NOISE = {"v2": ["--gps-model", "v2"],
          "normal": ["--gps-model", "profile", "--gps-scenario", "normal"],
          "harder": ["--gps-model", "profile", "--gps-scenario", "harder"]}
 SETUP = {"gps_only": ["--no-lanes", "--no-compass"],
-         "full": ["--lanes", "--lane-source", "detector", "--compass"]}
+         "full": ["--lanes", "--lane-source", "detector", "--compass"],
+         # 6 Δεκ 2026: και με κτήρια (αληθινός ανιχνευτής), μόνο στις καταγραφές με βάθος (drives/*_buildings.csv)
+         "full_b": ["--lanes", "--lane-source", "detector", "--compass", "--buildings", "--building-source", "detector"]}
+WITH_DEPTH = {os.path.basename(p).replace("_buildings.csv", ".csv")
+              for p in glob.glob(os.path.join(HERE, "drives", "*_buildings.csv"))}
 NUM = r"(-?[\d.]+)"
 PATTERNS = {
     "gps_mean": rf"gps: μέσο {NUM}",
@@ -97,7 +102,8 @@ def summary():
 if __name__ == "__main__":
     if "--summary" not in sys.argv:
         skip = done_keys()
-        jobs = [(n, s, d, k) for s in SETUP for n in NOISE for d in DRIVES for k in SEEDS if (n, s, d, k) not in skip]
+        jobs = [(n, s, d, k) for s in SETUP for n in NOISE for d in DRIVES for k in SEEDS
+                if (n, s, d, k) not in skip and (s != "full_b" or d in WITH_DEPTH)]
         print(f"{len(DRIVES)} καταγραφές, {len(jobs)} τρεξίματα να γίνουν ({len(skip)} υπάρχουν ήδη)", flush=True)
         new_file = not os.path.exists(OUT)
         with open(OUT, "a", newline="") as f, ThreadPoolExecutor(max_workers=8) as pool:
