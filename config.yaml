@@ -63,8 +63,8 @@ filter:
   # χωρίς κίνηση 97 → 98%, με κίνηση 88 → 94%· λάθος 0,24 → 0,27 m και 0,32 → 0,36 m).
   # recover (6 Δεκ 2026): ανάκαμψη όταν το σύννεφο είναι σε λάθος μέρος (augmented MCL, Thrun §8.3.5). Μόνο στον
   # M8T, που μπορεί να ξεκινήσει από GPS 70–116 m μακριά και να κολλήσει σε λάθος σημείο της πόλης.
-  f9p: {pos_sigma: 3, pos_sigma_buildings: 3, gps_sigma: 12, heading_gate: 0.94, lane_jitter: 0.1, wheel_scale_learn: true, building_temper: 0.1, recover: false}
-  m8t: {pos_sigma: 5, pos_sigma_buildings: 20, gps_sigma: 200, heading_gate: 0.985, lane_jitter: 0.5, wheel_scale_learn: false, building_temper: 0.5, recover: true}
+  f9p: {pos_sigma: 3, pos_sigma_buildings: 3, gps_sigma: 12, heading_gate: 0.94, lane_jitter: 0.1, wheel_scale_learn: true, building_temper: 0.1, recover: false, compass_sigma: 30}
+  m8t: {pos_sigma: 5, pos_sigma_buildings: 20, gps_sigma: 200, heading_gate: 0.985, lane_jitter: 0.5, wheel_scale_learn: false, building_temper: 0.5, recover: true, compass_sigma: 15}
   safety: 2                  # σ ταχύτητας και στροφής του φίλτρου = θόρυβος των αισθητήρων (sensors) × safety
   velocity_sigma: null       # m/s· κενό = safety × speed_noise
   turn_rate_sigma: null      # rad/s· κενό = safety × θόρυβος γυροσκοπίου
@@ -78,7 +78,11 @@ filter:
   lane_type_wrong: 0.2       # πιθανότητα η κάμερα να είπε λάθος είδος γραμμής
   lane_angle_sigma: 1.5      # μοίρες: πόσο εμπιστεύεται τη γωνία λωρίδας
   lane_angle_outlier: 0.1    # πιθανότητα η γωνία να είναι εντελώς λάθος (στροφές, διασταυρώσεις)
-  compass_sigma: 15          # μοίρες: πόσο εμπιστεύεται την πυξίδα. Ρύθμιση 15 Νοε 2026 (tune_compass.py)
+  # compass_sigma (ανά δέκτη, πιο πάνω): μοίρες, πόσο εμπιστεύεται την πυξίδα. Ξαναρύθμιση 8 Δεκ 2026
+  # (retune_compass.py, 9 καταγραφές ανάπτυξης): το λάθος της πυξίδας αλλάζει αργά, ενώ κάθε μέτρηση μετράει σαν
+  # ανεξάρτητη. F9P: 15° → GPS+πυξίδα 3.17 m (59% μέσα στον κύκλο), 30° → 2.38 m (81%)· με όλα 0.31 m σε κάθε τιμή.
+  # M8T: με όλα 15° → 0.53 m, 30° → 0.68 m, 90° → 4.54 m (χρειάζεται την πυξίδα για την κατεύθυνση στην αρχή
+  # και στην ανάκαμψη)· μένει 15° (ρύθμιση 15 Νοε 2026, tune_compass.py).
   compass_every: 20          # βήματα: η πυξίδα χρησιμοποιείται 1 φορά το δευτερόλεπτο (20 × 0,05 s)
   # Με buildings (4 Δεκ 2026· εξήγηση στο particle_filter.py). Όλα επιλογές για την πρώτη δοκιμή, όχι ρύθμιση:
   building_sigma: 0.5        # m: πόσο εμπιστεύεται την απόσταση ως το κτήριο, συν ...
