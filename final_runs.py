@@ -14,6 +14,8 @@ Seeds:      0–19
 Γράφει κάθε τρέξιμο στο final_runs.csv μόλις τελειώσει. Αν σταματήσει, ξανατρέχοντάς το συνεχίζει.
     python3 final_runs.py              # τρέχει (ή συνεχίζει) και τυπώνει τους πίνακες
     python3 final_runs.py --summary    # μόνο οι πίνακες από το CSV
+    python3 final_runs.py --town town13   # άλλη πόλη (13 Δεκ 2026): οι καταγραφές drives/town13_drive_*,
+                                          # όλες στην ομάδα «town13», αποτελέσματα στο final_runs_town13.csv
 """
 
 import csv
@@ -27,10 +29,12 @@ import numpy as np
 import compare_gps_models as cmp     # ίδια ανάγνωση της εξόδου του φίλτρου (PATTERNS)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "final_runs.csv")
+TOWN = sys.argv[sys.argv.index("--town") + 1] if "--town" in sys.argv else "town10"
+OUT = os.path.join(HERE, "final_runs.csv" if TOWN == "town10" else f"final_runs_{TOWN}.csv")
 HOLDOUT = {"drive_2026-12-07_14-34-03.csv", "drive_2026-12-07_15-10-29.csv", "drive_2026-12-07_15-30-03.csv"}
+PREFIX = "drive_" if TOWN == "town10" else f"{TOWN}_drive_"     # οι καταγραφές άλλης πόλης: <town>_drive_...
 DRIVES = sorted(os.path.basename(p).replace("_buildings.csv", ".csv")
-                for p in glob.glob(os.path.join(HERE, "drives", "*_buildings.csv"))
+                for p in glob.glob(os.path.join(HERE, "drives", PREFIX + "*_buildings.csv"))
                 if os.path.basename(p) != "drive_2026-12-04_14-55-13_buildings.csv")   # δοκιμή 1 λεπτού, όχι καταγραφή
 RECEIVERS = ["f9p", "m8t"]
 SEEDS = range(20)
@@ -81,9 +85,10 @@ FIELDS = ["receiver", "setup", "group", "drive", "seed"] + list(cmp.PATTERNS) + 
 def run(receiver, setup, drive, seed):
     import re, subprocess
     out = subprocess.run([sys.executable, os.path.join(HERE, "particle_filter.py"), "--receiver", receiver,
-                          "--csv", drive, "--seed", str(seed)] + SETUP[setup],
+                          "--csv", drive, "--seed", str(seed), "--town", TOWN] + SETUP[setup],
                          capture_output=True, text=True, cwd=HERE).stdout
-    row = {"receiver": receiver, "setup": setup, "group": "holdout" if drive in HOLDOUT else "dev",
+    group = TOWN if TOWN != "town10" else "holdout" if drive in HOLDOUT else "dev"
+    row = {"receiver": receiver, "setup": setup, "group": group,
            "drive": drive, "seed": seed}
     for name, pattern in cmp.PATTERNS.items():
         m = re.search(pattern, out)
@@ -106,7 +111,7 @@ def summary():
     print(f"\n{len(rows)} τρεξίματα. Κάθε κελί: μέσος όρος (καταγραφές × seeds). "
           f"μέσα95 = πόσο συχνά το αυτοκίνητο ήταν μέσα στον κύκλο 95% του φίλτρου.")
     for receiver in RECEIVERS:
-        for group in ("holdout", "dev"):
+        for group in ("holdout", "dev", TOWN):
             part_g = [r for r in rows if r["receiver"] == receiver and r["group"] == group]
             if not part_g:
                 continue
@@ -126,13 +131,15 @@ def summary():
 
 if __name__ == "__main__":
     if "--summary" not in sys.argv:
-        missing = HOLDOUT - set(DRIVES)
+        missing = HOLDOUT - set(DRIVES) if TOWN == "town10" else set()
+        if not DRIVES:
+            sys.exit(f"Καμία καταγραφή {PREFIX}* με _buildings.csv στο drives/")
         if missing:
             sys.exit(f"Λείπουν καταγραφές hold-out: {sorted(missing)}")
         skip = done_keys()
         jobs = [(r, s, d, k) for r in RECEIVERS for s in SETUP for d in DRIVES for k in SEEDS
                 if (r, s, d, k) not in skip]
-        print(f"{len(DRIVES)} καταγραφές ({len(HOLDOUT)} hold-out), {len(jobs)} τρεξίματα να γίνουν "
+        print(f"{TOWN}: {len(DRIVES)} καταγραφές, {len(jobs)} τρεξίματα να γίνουν "
               f"({len(skip)} υπάρχουν ήδη)", flush=True)
         new_file = not os.path.exists(OUT)
         with open(OUT, "a", newline="") as f, ThreadPoolExecutor(max_workers=8) as pool:

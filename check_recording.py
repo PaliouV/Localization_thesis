@@ -30,8 +30,9 @@ if len(sys.argv) > 1:
     if not os.path.exists(csv_path):
         csv_path = os.path.join(DRIVES_DIR, os.path.basename(csv_path))
 else:   # η πιο πρόσφατη, από το drives/ ή τον κεντρικό φάκελο (η ώρα είναι στο όνομα)
-    candidates = glob.glob(os.path.join(DRIVES_DIR, "drive_*.csv")) + glob.glob(os.path.join(HERE, "drive_*.csv"))
-    csv_path = sorted(candidates, key=os.path.basename)[-1]
+    candidates = (glob.glob(os.path.join(DRIVES_DIR, "*drive_*.csv")) + glob.glob(os.path.join(HERE, "drive_*.csv")))
+    candidates = [c for c in candidates if not c.endswith(("_lanes.csv", "_buildings.csv"))]
+    csv_path = max(candidates, key=os.path.getmtime)
 print("Καταγραφή:", csv_path)
 
 # ─── CSV ────────────────────────────────────────────────────────────────────
@@ -46,7 +47,8 @@ if not has_frame:
     print("     ΠΡΟΣΟΧΗ: δεν έχει στήλη frame (παλιά μορφή) — οι εικόνες δεν μπορούν να αντιστοιχιστούν")
 
 # Πραγματικός χρόνος: η ώρα έναρξης είναι στο όνομα του CSV, το τέλος είναι η τελευταία εγγραφή του.
-start = time.mktime(time.strptime(os.path.basename(csv_path)[len("drive_"):-len(".csv")], "%Y-%m-%d_%H-%M-%S"))
+base = os.path.basename(csv_path)          # drive_... ή, σε άλλη πόλη (13 Δεκ 2026), town13_drive_...
+start = time.mktime(time.strptime(base[base.index("drive_") + len("drive_"):-len(".csv")], "%Y-%m-%d_%H-%M-%S"))
 real_s = os.path.getmtime(csv_path) - start
 ratio = sim_s / real_s if real_s > 0 else float("nan")
 print(f"\nΤαχύτητα: {real_s / 60:.1f} λεπτά πραγματικού χρόνου → {ratio:.2f} λεπτά προσομοίωσης ανά λεπτό")

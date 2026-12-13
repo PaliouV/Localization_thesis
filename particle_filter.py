@@ -406,6 +406,12 @@ particles = None
 # το αργό λάθος του GPS ξεκινάει από τη συνηθισμένη του τιμή, όχι από 0 (βλ. GpsNoise στο gps_noise_v2.py).
 # Με gps_zones false όλη η πόλη έχει το ίδιο επίπεδο (gps_level), χωρίς ζώνες.
 zones = ZONES if cfg.gps_zones else [dict(name="whole town", x_min=-1e9, x_max=1e9, y_min=-1e9, y_max=1e9, level=cfg.gps_level)]
+# Άλλη πόλη (--town, 13 Δεκ 2026): οι ζώνες με το χέρι (ZONES) είναι συντεταγμένες του Town10, άρα δεν ισχύουν. Μόνο
+# το μοντέλο profile, που παίρνει τις ζώνες από τα κτήρια (<town>_canyon.npz)· χωρίς γέφυρα χωρίς σήμα.
+if cfg.town != "town10":
+    if cfg.gps_model != "profile":
+        raise SystemExit("Σε άλλη πόλη μόνο --gps-model profile (οι ζώνες του v2 είναι του Town10).")
+    zones = [dict(name="whole town", x_min=-1e9, x_max=1e9, y_min=-1e9, y_max=1e9, level="MODERATE")]
 # gps_model (29 Νοε 2026): v2 = το παλιό μοντέλο· profile = το νέο από το profiling του UrbanNav (gps_noise_profile.py),
 # με ζώνες από τα κτήρια (εκεί δεν χρειάζεται warm_start: ξεκινάει πάντα «ζεστό»). Η γέφυρα (NO_SIGNAL) ίδια και στα δύο.
 if cfg.gps_model == "profile":

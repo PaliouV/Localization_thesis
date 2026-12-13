@@ -38,10 +38,11 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from gps_noise_v2 import REACQUIRE, ZONES, zone_level
+import town
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROFILE_CSV = os.path.join(HERE, "gnss_sim", "urbannav", "profile_seconds.csv")
-CANYON_NPZ = os.path.join(HERE, "town10", "town10_canyon.npz")
+CANYON_NPZ = town.path("canyon.npz")   # town10/town10_canyon.npz, ή της πόλης του --town (town.py, 13 Δεκ 2026)
 
 ZONE_EDGES = [0.8, 0.9]           # όρια κάλυψης: <80%, 80–90%, >90%
 HARDEST = 0.95                    # «σκαλοπάτι πάνω» από το >90%: η λίστα του >95%

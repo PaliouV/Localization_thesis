@@ -16,7 +16,17 @@ parser.add_argument("--minutes", type=float, default=None,
                     help="σταματάει μόνο του μετά από τόσα λεπτά προσομοίωσης (χωρίς αυτό: μέχρι το Ctrl+C)")
 parser.add_argument("--traffic", type=int, default=0,
                     help="τόσα άλλα οχήματα με autopilot στην πόλη (6 Δεκ 2026· 0 = κανένα, όπως πριν)")
+# Άλλη πόλη, μόνο ένα κομμάτι της (13 Δεκ 2026, other_town/common.py). Χωρίς αυτά: ακριβώς όπως πριν (Town10).
+parser.add_argument("--town", default=None, help="π.χ. Town13· φορτώνει την πόλη αν χρειάζεται")
+parser.add_argument("--area", type=float, nargs=4, default=None, metavar=("X_MIN", "X_MAX", "Y_MIN", "Y_MAX"),
+                    help="η καταγραφή μένει μέσα σε αυτό το κομμάτι (μέτρα CARLA)· θέλει --town")
 args = parser.parse_args()
+if (args.town is None) != (args.area is None):
+    raise SystemExit("Τα --town και --area δίνονται μαζί.")
+if args.area is not None:
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "other_town"))
+    import common as other_town
 if args.cameras:
     print("BROKOLOKO EVALES KAMERA")
 
@@ -24,6 +34,8 @@ if args.cameras:
 client = carla.Client('localhost', 2000)
 client.set_timeout(10.0)
 world = client.get_world()
+if args.area is not None:
+    client, world = other_town.connect(args.town)     # timeout 300 s, φορτώνει την πόλη (Large Maps)
 
 
 blueprint_library = world.get_blueprint_library()
@@ -32,11 +44,20 @@ gps = blueprint_library.find('sensor.other.gnss')
 imu = blueprint_library.find('sensor.other.imu')
 
 spawn_points = world.get_map().get_spawn_points()
-random_spawn = random.choice(spawn_points)
-
-vehicle = world.try_spawn_actor(car, random_spawn)
-if vehicle is None:
-    raise RuntimeError("Could not spawn vehicle - spawn point may be occupied.")
+if args.area is None:
+    random_spawn = random.choice(spawn_points)
+    vehicle = world.try_spawn_actor(car, random_spawn)
+    if vehicle is None:
+        raise RuntimeError("Could not spawn vehicle - spawn point may be occupied.")
+else:
+    # hero (Large Maps: φορτώνεται ό,τι είναι γύρω του), μεταφέρεται στην αρχή μιας τυχαίας διαδρομής μέσα στην
+    # περιοχή· η διαδρομή φτάνει για --minutes με 20 m/s (περισσεύει: στα 30 λεπτά ~36 km).
+    vehicle, _ = other_town.spawn_hero(world, args.area, physics=False)   # φυσική μόλις φορτώσει η περιοχή
+    route_start, route_path = other_town.area_route(world, args.area, 20.0 * 60 * (args.minutes or 60),
+                                                    np.random.default_rng())
+    route_start.location.z += 0.5
+    vehicle.set_transform(route_start)
+    random_spawn = route_start
 
 tm = client.get_trafficmanager()
 
@@ -48,7 +69,13 @@ settings.fixed_delta_seconds = 0.05
 world.apply_settings(settings)
 tm.set_synchronous_mode(True)
 
+if args.area is not None:
+    other_town.wait_tiles(world)                       # φορτώνει η περιοχή (αλλιώς δεν υπάρχει έδαφος να πατήσει)
+    vehicle.set_simulate_physics(True)
 vehicle.set_autopilot(True, tm.get_port())
+if args.area is not None:
+    tm.auto_lane_change(vehicle, False)                # μένει στις λωρίδες της διαδρομής
+    tm.set_path(vehicle, route_path)                   # ακολουθεί τη διαδρομή μέσα στην περιοχή
 tm.vehicle_percentage_speed_difference(vehicle, 30)   # 10% πιο αργά από το όριο ταχύτητας
 tm.distance_to_leading_vehicle(vehicle, 5.0)           # μεγαλύτερη απόσταση ασφαλείας
 tm.ignore_lights_percentage(vehicle, 0)                  # σταματάει στα φανάρια (στάσεις για το GPS «σταματημένο»)
@@ -62,6 +89,15 @@ if args.traffic > 0:
     kinds = [bp for bp in blueprint_library.filter("vehicle.*")
              if bp.has_attribute("number_of_wheels") and int(bp.get_attribute("number_of_wheels")) == 4]
     free = [sp for sp in spawn_points if sp.location.distance(random_spawn.location) > 10.0]
+    if args.area is not None:
+        # μόνο μέσα στην περιοχή· όσα απομακρυνθούν πάνω από 400 m «κοιμούνται» και ξαναμπαίνουν 25–300 m από
+        # εμάς (Large Maps: actor_active_distance, set_respawn_dormant_vehicles), για να μην αραιώσει η κίνηση
+        free = [sp for sp in free if other_town.inside(sp.location.x, sp.location.y, args.area, other_town.MARGIN)]
+        s_ = world.get_settings()
+        s_.actor_active_distance = 400.0
+        world.apply_settings(s_)
+        tm.set_respawn_dormant_vehicles(True)
+        tm.set_boundaries_respawn_dormant_vehicles(25.0, 300.0)
     random.shuffle(free)
     batch = []
     for sp in free[:args.traffic]:
@@ -156,7 +192,8 @@ if args.cameras:
 # Οι καταγραφές γράφονται στον φάκελο drives/ (από 9 Νοε 2026), μαζί με τους φακέλους των εικόνων τους.
 DRIVES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drives")
 os.makedirs(DRIVES_DIR, exist_ok=True)
-csv_name = os.path.join(DRIVES_DIR, time.strftime("drive_%Y-%m-%d_%H-%M-%S.csv"))   # π.χ. drives/drive_2026-09-24_18-05-12.csv
+prefix = "" if args.area is None else other_town.folder_name(args.town) + "_"     # π.χ. town13_drive_...
+csv_name = os.path.join(DRIVES_DIR, prefix + time.strftime("drive_%Y-%m-%d_%H-%M-%S.csv"))   # π.χ. drives/drive_2026-09-24_18-05-12.csv
 csv_file = open(csv_name, "w", newline="")
 print("Καταγραφή στο:", csv_name)
 writer = csv.writer (csv_file)
@@ -224,6 +261,11 @@ try:
             break
         t = vehicle.get_transform()
         last_location = (t.location.x, t.location.y, t.location.z)
+        if args.area is not None and not other_town.inside(t.location.x, t.location.y, args.area, other_town.MARGIN):
+            # έξω από τον χάρτη που φτιάξαμε: το φίλτρο δεν θα είχε λωρίδες / κτήρια. Η καταγραφή σταματά εδώ.
+            print(f"\nΠΡΟΣΟΧΗ: το αυτοκίνητο βγήκε από την περιοχή (x={t.location.x:.1f}, y={t.location.y:.1f}) "
+                  f"στα {sim_time - start_time:.0f} s. Η καταγραφή σταματά εδώ.", flush=True)
+            break
         v = vehicle.get_velocity()
         speed = math.sqrt(v.x**2 + v.y**2 + v.z**2)
 

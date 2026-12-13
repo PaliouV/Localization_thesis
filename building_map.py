@@ -19,10 +19,13 @@ import os
 
 import numpy as np
 from scipy import ndimage
+from scipy.spatial import cKDTree
+
+import town
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-MAP_FILE = os.path.join(HERE, "town10", "town10_lidar_map_sweep.npz")
-DEPTH_MAP_FILE = os.path.join(HERE, "town10", "town10_depth_map.npz")   # συμπλήρωμα (use_depth_map)
+MAP_FILE = town.path("lidar_map_sweep.npz")    # town10/town10_lidar_map_sweep.npz, ή της πόλης του --town (town.py)
+DEPTH_MAP_FILE = town.path("depth_map.npz")    # συμπλήρωμα (use_depth_map)
 GEOMETRY_FILE = os.path.join(HERE, "drives", "camera_front_geometry.json")
 
 CELL = 0.25                  # m: κελί της κάτοψης
@@ -41,6 +44,17 @@ CAMERAS = {"front": (0.25 * _BOX_X, 0.0, 0.0),
 HALF_FOV = np.radians(45)    # κάθε κάμερα βλέπει ±45° (fov 90 στο BMW_spawn.py)
 
 
+def _ground_z(xy):
+    """Ύψος του δρόμου κάτω από κάθε σημείο: στο Town10 ο δρόμος είναι στο z = 0 (όπως πριν, ίδια νούμερα). Στις άλλες
+    πόλεις (13 Δεκ 2026) το έδαφος ανεβοκατεβαίνει (π.χ. Town13), οπότε το BAND μετριέται από το z του πιο κοντινού
+    κέντρου λωρίδας του χάρτη λωρίδων. ⚠️ Για σημεία μακριά από δρόμο (πίσω αυλές) είναι προσέγγιση."""
+    if town.IS_TOWN10:
+        return 0.0
+    lanes = np.genfromtxt(town.path("lanes.csv"), delimiter=",", names=True, usecols=("x", "y", "z"))
+    _, index = cKDTree(np.c_[lanes["x"], lanes["y"]]).query(xy)
+    return lanes["z"][index]
+
+
 def _build_grid(files=(MAP_FILE,)):
     """Η κάτοψη των κτηρίων και η απόσταση κάθε κελιού από το πιο κοντινό κτήριο (m). files: ένας ή περισσότεροι
     χάρτες σημείων (ίδια μορφή), που ενώνονται."""
@@ -48,7 +62,8 @@ def _build_grid(files=(MAP_FILE,)):
     for f in files:
         data = np.load(f)
         points, tag = data["points"], data["tag"]
-        keep = np.isin(tag, BUILDING_TAGS) & (points[:, 2] >= BAND[0]) & (points[:, 2] <= BAND[1])
+        z = points[:, 2] - _ground_z(points[:, :2])
+        keep = np.isin(tag, BUILDING_TAGS) & (z >= BAND[0]) & (z <= BAND[1])
         xy.append(points[keep, :2].astype(float))
     xy = np.vstack(xy)
     x0, y0 = np.floor(xy.min(axis=0)) - 5.0
@@ -69,7 +84,7 @@ def use_depth_map():
     το LiDAR δεν βλέπει (π.χ. οι πολυκατοικίες BP_Apartment04_*). Διακόπτης building_depth_map στο config.yaml."""
     global X0, Y0, OCCUPIED, DISTANCE, NX, NY, _FLAT
     if not os.path.exists(DEPTH_MAP_FILE):
-        raise SystemExit(f"Δεν υπάρχει το {DEPTH_MAP_FILE}: φτιάχνεται στο εργαστήριο με το town10/depth_mapping.py.")
+        raise SystemExit(f"Δεν υπάρχει το {DEPTH_MAP_FILE}: φτιάχνεται στο εργαστήριο (town10/ ή other_town/depth_mapping.py).")
     X0, Y0, OCCUPIED, DISTANCE = _build_grid((MAP_FILE, DEPTH_MAP_FILE))
     NX, NY = OCCUPIED.shape
     _FLAT = DISTANCE.ravel()

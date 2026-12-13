@@ -16,9 +16,11 @@ import os
 import numpy as np
 from scipy.spatial import cKDTree
 
+import town
+
 # Ο χάρτης διαβάζεται μία φορά, όταν γίνει import το αρχείο.
 # dtype=None, encoding="utf-8": ο χάρτης έχει και κείμενο (π.χ. "Solid", "True"), όχι μόνο αριθμούς.
-MAP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "town10", "town10_lanes.csv")
+MAP_FILE = town.path("lanes.csv")   # town10/town10_lanes.csv, ή της πόλης του --town (town.py, 13 Δεκ 2026)
 LANES = np.genfromtxt(MAP_FILE, delimiter=",", names=True, dtype=None, encoding="utf-8")
 
 # Τα κέντρα των λωρίδων: πίνακας με δύο στήλες (x, y), μία γραμμή για κάθε σημείο του χάρτη.
