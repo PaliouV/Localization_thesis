@@ -2,7 +2,6 @@ import os
 import time as timer
 
 import numpy as np
-from filterpy.monte_carlo import systematic_resample
 from gps_noise_v2 import ZONES, GpsNoise
 from lane_camera import DetectorLaneCamera, FakeLaneCamera
 from pf_config import load_settings, print_settings
@@ -278,6 +277,18 @@ def building_update(particles, measured):
     return weights / np.sum(weights), fit
 
 
+def systematic_resample(weights):
+    """Ίδιο με το filterpy.monte_carlo.systematic_resample (ίδια σημεία, ίδιο np.random.random()), αλλά με
+    np.searchsorted αντί για βρόχο Python: 14 φορές πιο γρήγορο (9 Δεκ 2026). Για κάθε θέση, το πρώτο particle
+    που το αθροιστικό του βάρος την ξεπερνάει, όπως κάνει ο βρόχος του filterpy."""
+    n = len(weights)
+    positions = (np.random.random() + np.arange(n)) / n
+    indexes = np.searchsorted(np.cumsum(weights), positions, side="right")
+    if indexes[-1] >= n:                       # το filterpy εδώ σταματάει με IndexError
+        raise IndexError("systematic_resample: τα βάρη δεν αθροίζουν σε 1")
+    return indexes
+
+
 def resample(particles, weights):
     # systematic, όχι multinomial (αλλαγή 6 Νοε 2026). Τα βάρη είναι σχεδόν ίσα (ESS ~ 998 από 1000), και τότε:
     #   multinomial: διαλέγει στην τύχη και κρατάει ~630 διαφορετικά particles, τα άλλα χάνονται κάθε δευτερόλεπτο,
@@ -363,17 +374,23 @@ gyro_bias_sigma = np.radians(cfg.gyro_bias_stability / 3600)   # rad/s (18 μο�
 gyro_bias = np.random.normal(0, gyro_bias_sigma)    # μία φορά, για όλη τη διαδρομή
 
 # Θόρυβος ταχύτητας (αισθητήρες τροχών): επίσης ο «κόσμος», ΟΧΙ το φίλτρο (το φίλτρο έχει το δικό του velocity_sigma).
-# Gao, Petovello & Cannon 2006 (ION NTM), Πίνακας 2 σελ. 7: ακρίβεια wheel speed sensor 5 cm/s,
-# μετρημένη σε πραγματικό αυτοκίνητο, με καταγραφή στα 20 Hz (όπως εμείς).
+# Gao 2007 (διδακτορικό, Calgary, UCGE 20255; ελέγχθηκε 10 Δεκ 2026): σ. 37–38, εξ. 3.6: τυπικό λάθος του αισθητήρα
+# τροχών 3,2 cm/s, μετρημένο σε πραγματικό αυτοκίνητο απέναντι σε GPS, με δείγματα στα 20 Hz (όπως εμείς)·
+# συμπεράσματα σ. 191: «3–5 cm/s». Εμείς 5 cm/s, το πάνω άκρο. (Η παλιά παραπομπή «Gao, Petovello & Cannon 2006,
+# ION NTM, Πίνακας 2» δεν βρέθηκε, ούτε στη βιβλιογραφία του διδακτορικού.)
 # Όταν το αυτοκίνητο στέκεται, ο τροχός δεν γυρίζει, άρα η μέτρηση είναι ακριβώς 0.
 speed_noise_sigma = cfg.speed_noise    # m/s
 stopped_speed = 0.01        # m/s: κάτω από αυτό θεωρούμε ότι στέκεται (το CARLA τότε δίνει < 0.0001, όχι ακριβώς 0)
 # Λάθος κλίμακας (αλλαγή 9 Νοε 2026): μετρημένη = (1 + k) × αληθινή. Η ακτίνα του λάστιχου αλλάζει με τη φθορά, την
 # πίεση, το φορτίο και τη θερμοκρασία, οπότε οι τροχοί μετράνε λίγο λάθος την ταχύτητα. Το k είναι ΣΤΑΘΕΡΟ σε κάθε
-# διαδρομή (Gao 2006, σ. 4: «random constant») και τυχαίο, με τυπική απόκλιση 0,5% (≈95% των διαδρομών μέσα σε ±1%).
-# Πηγές για το μέγεθος (βρέθηκαν 9 Νοε, ⚠️ να ξαναελεγχθούν από εμάς): Carlson 2004 (διδακτορικό, Stanford, Σχ. 2.16
-# σ. 30: φθορά ~0,8%, −20% πίεση ~0,25%, φορτίο ~0,35%)· Stephen 2000 (Calgary, σ. 132: άλλαξε >1% μετά από ρύθμιση
-# πίεσης). Δικά του «ζάρια» ([seed, 4]). Με --wheel-scale δίνεις σταθερή τιμή (για τα πειράματα: 0, ±1%, ±2%).
+# διαδρομή (Gao 2007, διδακτορικό, Calgary, UCGE 20255, §5.3 σ. 75: «random constant»· μέγεθος δεν δίνει) και τυχαίο,
+# με τυπική απόκλιση 0,5% (≈95% των διαδρομών μέσα σε ±1%). Πηγές για το μέγεθος (ελέγχθηκαν 9 Δεκ 2026):
+#   Stephen 2000 (MSc, Calgary), Πίνακας 3.7 σ. 80: η ακτίνα αλλάζει ~1 mm ανά psi πίεσης, ~5 mm με τη φθορά,
+#     ~1 mm ανά 100 kg φορτίο, δηλαδή με ακτίνα ~0,31 m ≈ 0,3% ανά psi και 1,6–3% για όλη τη φθορά (δικός μας
+#     υπολογισμός)· σ. 132: η κλίμακα άλλαξε πάνω από 1% μετά από ρύθμιση της πίεσης.
+#   Carlson 2004 (διδακτορικό, Stanford), σ. 32: η ακτίνα αλλάζει λιγότερο από 1 mm (~0,3%) για 20% αλλαγή πίεσης.
+#   Οι δύο διαφωνούν για την πίεση. Καμία πηγή δεν δίνει πώς μοιράζεται το λάθος ανάμεσα σε διαδρομές:
+#   ⚠️ το 0,5% είναι δική μας επιλογή μέσα σε αυτά τα μεγέθη. Δικά του «ζάρια» ([seed, 4]). Με --wheel-scale δίνεις σταθερή τιμή (για τα πειράματα: 0, ±1%, ±2%).
 if cfg.wheel_scale is not None:
     wheel_scale = cfg.wheel_scale
 else:
@@ -436,7 +453,8 @@ if cfg.buildings:
                                           cfg.building_ray_step)
     else:
         depth_camera = DetectorBuildingCamera(csv_path, cfg.seed, cfg.building_range_noise, cfg.building_max_range,
-                                              cfg.building_ray_step, cfg.building_seg_miss, cfg.building_seg_false)
+                                              cfg.building_ray_step, cfg.building_seg_miss, cfg.building_seg_false,
+                                              cfg.building_range_outlier, cfg.camera_calib_angle, cfg.camera_calib_pos)
 
 view = None   # το παράθυρο του --show
 if cfg.show:

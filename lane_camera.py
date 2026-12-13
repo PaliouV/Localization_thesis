@@ -137,6 +137,24 @@ class DetectorLaneCamera:
         self.rng_extra = np.random.default_rng(None if seed is None else [seed, 5])   # για το λάθος της γωνίας
         # Λάθη αναγνώρισης (6 Δεκ 2026): δικά τους «ζάρια» ([seed, 7]), ώστε με 0 να μένουν ίδια όλα τα άλλα.
         self.rng_seg = np.random.default_rng(None if seed is None else [seed, 7])
+        # Λάθος βαθμονόμησης της μπροστινής κάμερας (9 Δεκ 2026, camera_calibration.py): σταθερό σε όλη τη διαδρομή.
+        # Με 0 και 0 δεν αλλάζει τίποτα (και δεν τραβιούνται άλλα «ζάρια» από αυτά).
+        self.calib = None
+        if s.get("calib_angle", 0.0) or s.get("calib_pos", 0.0):
+            import json, os
+            from camera_calibration import calibration_errors
+            geometry_path = os.path.join(os.path.dirname(os.path.abspath(lanes_path)), "camera_front_geometry.json")
+            with open(geometry_path) as f:
+                geometry = json.load(f)
+            self.calib = calibration_errors(seed, s["calib_angle"], s["calib_pos"])["front"]
+            self.calib_height, self.calib_forward = geometry["height"], geometry["forward"]
+
+    def _calib_shift(self, signed_offset, angle_deg):
+        """(Δ πλάγιας θέσης m, Δ γωνίας μοίρες) λόγω βαθμονόμησης· (0, 0) χωρίς λάθος βαθμονόμησης."""
+        if self.calib is None:
+            return 0.0, 0.0
+        from camera_calibration import lane_shift
+        return lane_shift(signed_offset, angle_deg, self.calib, self.calib_height, self.calib_forward)
 
     @staticmethod
     def _line_type(kind, points):
@@ -166,6 +184,12 @@ class DetectorLaneCamera:
         swap = {LINE_SOLID: LINE_BROKEN, LINE_BROKEN: LINE_SOLID}
         left_type = swap.get(left_type, left_type) if flip[0] else left_type
         right_type = swap.get(right_type, right_type) if flip[1] else right_type
+        # βαθμονόμηση: η γωνία κάθε γραμμής αλλάζει (η πλάγια θέση από το measure· εδώ αρκεί η γωνία)
+        dist = self.by_frame.get(frame) or self.by_frame.get(frame + 1) or self.by_frame.get(frame - 1) or (None, None)
+        if left_angle is not None:
+            left_angle += self._calib_shift(-(dist[0] if dist[0] is not None else 1.75), left_angle)[1]
+        if right_angle is not None:
+            right_angle += self._calib_shift(dist[1] if dist[1] is not None else 1.75, right_angle)[1]
         angles = [a + n for a, n in ((left_angle, noise[0]), (right_angle, noise[1])) if a is not None]
         return left_type, right_type, (float(np.mean(angles)) if angles else None)
 
@@ -182,6 +206,13 @@ class DetectorLaneCamera:
         if found is None:
             return None, None
         left, right = found
+        if self.calib is not None:              # βαθμονόμηση: η πλάγια απόσταση κάθε γραμμής αλλάζει λίγο
+            extra = next((self.extra_by_frame[f] for f in (frame, frame + 1, frame - 1) if f in self.extra_by_frame),
+                         (None, None, None, None))
+            if left is not None:
+                left -= self._calib_shift(-left, extra[2] or 0.0)[0]
+            if right is not None:
+                right += self._calib_shift(right, extra[3] or 0.0)[0]
         measured_left = None if (left is None or lost_left) else left + self.offset_left + noise_left
         measured_right = None if (right is None or lost_right) else right + self.offset_right + noise_right
         # Λάθη αναγνώρισης (6 Δεκ 2026): χαμένη γραμμή (camera_seg_miss) και λάθος γραμμή (camera_false_line: ο

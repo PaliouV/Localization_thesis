@@ -41,6 +41,29 @@ BUILD = ["--buildings", "--building-source", "detector"]
 # δύσκολο σενάριο λαθών αναγνώρισης (config.yaml: λωρίδες CULane 0.25 / 0.13 / 0.21, κτήρια 0.2 / 0.2)
 HARD = ["--camera-seg-miss", "0.25", "--camera-false-line", "0.13", "--camera-type-flip", "0.21",
         "--building-seg-miss", "0.2", "--building-seg-false", "0.2"]
+# Νύχτα (12 Δεκ 2026): οι κάμερες semantic / βάθους του CARLA δεν αλλάζουν με το φως, οπότε η νύχτα μπαίνει μόνο ως
+# μεγαλύτερα λάθη αναγνώρισης και βάθους στον «κόσμο». Το φίλτρο μένει όπως ρυθμίστηκε για τη μέρα. Πηγές:
+#   λωρίδες: CLRNet (arXiv 2203.10350, Πίνακας 1, CULane, ResNet18): F1 κανονικές 93,3, νύχτα 75,1. Με την ίδια
+#     αναλογία precision / recall με το δύσκολο σενάριο (0,87 / 0,75): recall 0,70, precision 0,81 → χαμένες 0.30,
+#     λάθος γραμμή 0.19 (δικός μας υπολογισμός). ⚠️ Συνεχής / διακεκομμένη: πηγή για νύχτα δεν βρέθηκε, 0.21 όπως το δύσκολο.
+#   κτήρια: ACDC (arXiv 2104.13395, Πίνακας XXXIII, DeepLabv3+ για νύχτα): building IoU 85,0 (μέρα 92,7). Με την
+#     αναλογία χαμένα / ψεύτικα 1,7 (Xiang 2019, όπως τη μέρα): 0.10 χαμένα, 0.06 ψεύτικα (δικός μας υπολογισμός).
+#   βάθος: md4all (Gasperini 2023, arXiv 2308.09711, Πίνακας 1, nuScenes, md4all-AD με επίβλεψη LiDAR): absRel μέρα
+#     0,121 → νύχτα 0,182 (×1,51), μεγάλα λάθη 1 − δ1: 12,0% → 24,7% (×2,06). Οι δικές μας τιμές επί αυτά:
+#     σ 7% → 10.6%, μεγάλα λάθη 4% → 8.2% (δικός μας υπολογισμός).
+NIGHT = ["--camera-seg-miss", "0.30", "--camera-false-line", "0.19", "--camera-type-flip", "0.21",
+         "--building-seg-miss", "0.10", "--building-seg-false", "0.06",
+         "--building-range-noise", "0.106", "--building-range-outlier", "0.082"]
+# Βροχή (13 Δεκ 2026): όπως η νύχτα, μόνο στον «κόσμο». Πηγές:
+#   λωρίδες: VPGNet (arXiv 1710.06288, Πίνακας 5, F1 ανά είδος γραμμής): η βροχή δεν βγαίνει χειρότερη από τη μέρα
+#     χωρίς βροχή (μέσος όρος 4 ειδών ~0,61 έναντι ~0,55· νύχτα ~0,48) → μένουν οι τιμές της μέρας. ⚠️ Μικρό σύνολο
+#     δεδομένων και άλλη μετρική (εντοπισμός + είδος), οπότε είναι ένδειξη, όχι ακριβές νούμερο.
+#   κτήρια: ACDC (arXiv 2104.13395, Πίνακας XI, DeepLabv3+ για βροχή): building IoU 93,9, όσο τη μέρα (92,7) → τιμές μέρας.
+#   βάθος: md4all (arXiv 2308.09711, Πίνακας 1, nuScenes, md4all-AD με επίβλεψη LiDAR): absRel 0,121 → 0,156 (×1,30),
+#     μεγάλα λάθη 1 − δ1: 12,0% → 17,2% (×1,44) → σ 7% → 9.1%, μεγάλα λάθη 4% → 5.7% (δικός μας υπολογισμός).
+#   Ολίσθηση τροχών στη βροχή: δεν μπαίνει (πηγή με νούμερο δεν βρέθηκε· σε κανονική οδήγηση ~0,14% της ταχύτητας,
+#   arXiv 2505.04438 §IV-B.3, μικρότερο από το λάθος κλίμακας 0,5% και τον θόρυβο 5 cm/s που έχουμε ήδη).
+RAIN = ["--building-range-noise", "0.091", "--building-range-outlier", "0.057"]
 SETUP = {
     "1_gps_only": NORMAL + ["--no-compass", "--no-lanes", "--no-buildings"],
     "2_compass": NORMAL + ["--compass", "--no-lanes", "--no-buildings"],
@@ -49,6 +72,8 @@ SETUP = {
     "5_all": NORMAL + ["--compass"] + LANES + BUILD,
     "6_all_hard_rec": NORMAL + ["--compass"] + LANES + BUILD + HARD,
     "7_all_gps_harder": ["--gps-model", "profile", "--gps-scenario", "harder", "--compass"] + LANES + BUILD,
+    "8_all_night": NORMAL + ["--compass"] + LANES + BUILD + NIGHT,
+    "9_all_rain": NORMAL + ["--compass"] + LANES + BUILD + RAIN,
 }
 FIELDS = ["receiver", "setup", "group", "drive", "seed"] + list(cmp.PATTERNS) + ["found_s"]
 
