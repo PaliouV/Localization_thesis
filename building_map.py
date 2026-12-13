@@ -82,10 +82,41 @@ def bearings(step_deg):
     return np.radians(-45 + step_deg * (np.arange(n) + 0.5))
 
 
+def _load_c():
+    """Η γρήγορη έκδοση σε C (building_cast.c, ίδια νούμερα), αν έχει μεταγλωττιστεί σε αυτόν τον υπολογιστή."""
+    import ctypes
+    path = os.path.join(HERE, "building_cast.so")
+    if not os.path.exists(path):
+        return None
+    lib = ctypes.CDLL(path)
+    dbl, flt = np.ctypeslib.ndpointer(np.float64, flags="C"), np.ctypeslib.ndpointer(np.float32, flags="C")
+    lib.cast_rays.argtypes = [dbl, dbl, dbl, dbl, ctypes.c_long, flt, ctypes.c_long, ctypes.c_long, ctypes.c_double,
+                              ctypes.c_double, ctypes.c_double, ctypes.c_int, ctypes.c_int, ctypes.c_double, dbl]
+    lib.cast_rays.restype = None
+    return lib
+
+
+_C = _load_c()
+
+
 def cast(px, py, angle, max_range):
     """Ακτίνες από τα σημεία (px, py) προς τις γωνίες angle (rad, του κόσμου). Όλα πίνακες ίδιου μεγέθους.
     Επιστρέφει την απόσταση ως το πρώτο κτήριο (m), ή NaN αν δεν υπάρχει κτήριο ως max_range (ή βγαίνει από τον χάρτη).
-    Σημείο που είναι ήδη μέσα σε κτήριο: απόσταση 0."""
+    Σημείο που είναι ήδη μέσα σε κτήριο: απόσταση 0. Με τη C αν υπάρχει (3 φορές πιο γρήγορα), αλλιώς numpy."""
+    if _C is None:
+        return _cast_numpy(px, py, angle, max_range)
+    px, py, angle = np.broadcast_arrays(np.asarray(px, float), np.asarray(py, float), np.asarray(angle, float))
+    shape = px.shape
+    px, py, angle = (np.ascontiguousarray(a.ravel()) for a in (px, py, angle))
+    out = np.empty(len(px))
+    pow2 = int(np.log2(CELL) == round(np.log2(CELL)))
+    _C.cast_rays(px, py, np.cos(angle), np.sin(angle), len(px), _FLAT, NX, NY, float(X0), float(Y0), CELL, pow2,
+                 MAX_STEPS, float(max_range), out)
+    return out.reshape(shape)
+
+
+def _cast_numpy(px, py, angle, max_range):
+    """Η αρχική έκδοση (numpy), ίδια νούμερα με τη C."""
     px, py, angle = np.broadcast_arrays(np.asarray(px, float), np.asarray(py, float), np.asarray(angle, float))
     shape = px.shape
     px, py, angle = px.ravel(), py.ravel(), angle.ravel()

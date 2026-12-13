@@ -38,3 +38,6 @@ drive_*/
 
 # Cache του no_rendering_mode.py (CARLA) — ξαναφτιάχνεται μόνο του
 cache/
+
+# μεταγλωττισμένη βιβλιοθήκη του building_cast.c (φτιάχνεται σε κάθε υπολογιστή)
+building_cast.so
